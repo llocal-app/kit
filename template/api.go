@@ -58,16 +58,30 @@ func scanItemFile(row interface{ Scan(...any) error }) (itemFile, error) {
 func routes(app *kit.App, live *hub) {
 	app.Get("/api/events", live.serve)
 	app.Get("/api/items", listItems(app))
-	app.Post("/api/items", addItem(app, live))
-	app.Patch("/api/items/{id}", updateItem(app, live))
-	app.Delete("/api/items/{id}", deleteItem(app, live))
-	app.Put("/api/items/{id}/photo", setItemPhoto(app, live))
-	app.Delete("/api/items/{id}/photo", removeItemPhoto(app, live))
 	app.Get("/api/items/{id}/photo/{name}", itemPhoto(app))
 	app.Get("/api/item-files", listItemFiles(app))
-	app.Post("/api/item-files", addItemFile(app, live))
 	app.Get("/api/item-files/{id}/{name}", itemFileContent(app))
-	app.Delete("/api/item-files/{id}", deleteItemFile(app, live))
+	// Every write is by someone signed in.
+	writes := app.With(signedIn)
+	writes.Post("/api/items", addItem(app, live))
+	writes.Patch("/api/items/{id}", updateItem(app, live))
+	writes.Delete("/api/items/{id}", deleteItem(app, live))
+	writes.Put("/api/items/{id}/photo", setItemPhoto(app, live))
+	writes.Delete("/api/items/{id}/photo", removeItemPhoto(app, live))
+	writes.Post("/api/item-files", addItemFile(app, live))
+	writes.Delete("/api/item-files/{id}", deleteItemFile(app, live))
+}
+
+// signedIn answers 401 to a write with no one signed in, as from a page open to the public:
+// kit.CurrentUser(r) is never nil in a write.
+func signedIn(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if kit.CurrentUser(r) == nil {
+			http.Error(w, "Sign in to make changes.", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func listItems(app *kit.App) http.HandlerFunc {
@@ -171,6 +185,9 @@ func updateItem(app *kit.App, live *hub) http.HandlerFunc {
 // photo of an item deleted, goes once no record names it (the kit sees to that).
 func setItemPhoto(app *kit.App, live *hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !itemThere(w, r, app, r.PathValue("id")) {
+			return
+		}
 		f, ok := app.SaveFile(w, r, kit.Photos)
 		if !ok {
 			return
@@ -193,6 +210,20 @@ func itemPhoto(app *kit.App) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		app.ServeFile(w, r, `SELECT photo FROM items WHERE id = ? AND photo = ?`, r.PathValue("id"), r.PathValue("name"))
 	}
+}
+
+// itemThere answers 404 when there is no such item. A route that stores a file asks it first,
+// with the WHERE its write uses, so nothing is stored for a record the person can't change.
+func itemThere(w http.ResponseWriter, r *http.Request, app *kit.App, id string) bool {
+	var n int
+	if err := app.DB.QueryRowContext(r.Context(), `SELECT count(*) FROM items WHERE id = ?`, id).Scan(&n); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	if n == 0 {
+		http.Error(w, "There’s no such item. Someone may have deleted it.", http.StatusNotFound)
+	}
+	return n > 0
 }
 
 // answerItem answers a change to an item with the item as it now is, once open pages know.
@@ -247,6 +278,9 @@ func listItemFiles(app *kit.App) http.HandlerFunc {
 // addItemFile stores the file a request sends, for the item ?item= names.
 func addItemFile(app *kit.App, live *hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !itemThere(w, r, app, r.URL.Query().Get("item")) {
+			return
+		}
 		f, ok := app.SaveFile(w, r, kit.Documents)
 		if !ok {
 			return

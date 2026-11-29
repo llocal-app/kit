@@ -109,7 +109,7 @@ export class Api {
 
   /** Saves what a photo field holds once its item is saved: a photo picked is sent, a removed one deleted. */
   async setItemPhoto(item: Item, photo: FileValue) {
-    if (photo instanceof File) await firstValueFrom(this.http.put(`/api/items/${item.id}/photo`, photo));
+    if (photo instanceof File) await firstValueFrom(this.http.put(`/api/items/${item.id}/photo?name=${encodeURIComponent(photo.name)}`, photo));
     else if (!photo && item.photo) await firstValueFrom(this.http.delete(`/api/items/${item.id}/photo`));
     else return;
     this.items.reload();

@@ -19,7 +19,8 @@ the routes in `app.routes.ts`.
 
 - `api.go`: every endpoint (`app.Get`, `app.Post`, `app.Put`, `app.Patch`, `app.Delete`), and
   the only file that registers one, under `/api/`. The person is `kit.CurrentUser(r)` (`ID`,
-  `Email`, `Name`, `Groups`; nil on a schedule's route): key data on `ID`, never the email.
+  `Email`, `Name`, `Groups`): key data on `ID`, never the email. It is nil with no one signed
+  in, so every write but a schedule's route is on `writes`, which answers 401 with a sentence.
   Answer 400 with a sentence a person can read (the screen shows it as it is), 403 when the
   person may not, 404 when a record isn't there, and `http.Error(w, err.Error(), 500)` only
   when something failed. After a write, `live.publish("<kinds>", ..)` names every kind it
@@ -45,8 +46,9 @@ the routes in `app.routes.ts`.
 - Each kind of record has one table and one `GET /api/<kinds>` that answers all of them. A
   record that can't exist without another keeps its id: `client_id INTEGER NOT NULL
   REFERENCES clients(id) ON DELETE CASCADE`; one that only points at another (a request's
-  contractor) has it nullable, `ON DELETE SET NULL` (the kit turns foreign keys on). Never a
-  nested endpoint or a join in a read: a screen finds a parent in the parent's list.
+  contractor) has it nullable, `ON DELETE SET NULL` (the kit turns foreign keys on). A read of
+  records is never nested (`/api/clients/{id}/dogs`) and never joins: a screen finds a parent in
+  the parent's list. Only a file has an address under its record's: `/api/items/{id}/photo`.
 - A record each person has one of under another ("my reading" of a book) is unique on both:
   `UNIQUE (book_id, user_id)`, written by `PUT /api/<kinds>` with `INSERT .. ON CONFLICT
   (book_id, user_id) DO UPDATE`; a screen finds its own with `api.myId()`. A one-of-a-kind

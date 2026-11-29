@@ -144,9 +144,9 @@ func TestServeFile(t *testing.T) {
 	}{
 		{"a photo", "/api/things/1/photo/" + jpg.Name, 1, 200, "image/jpeg", "inline", "private, max-age=31536000, immutable"},
 		{"a photo at another address", "/api/things/1/photo", 1, 200, "image/jpeg", "inline", "private, no-cache"},
-		{"a PDF", "/api/things/2/" + pdf.Name, 2, 200, "application/pdf", `attachment; filename*=utf-8''Quote%20%E2%80%9CMay%E2%80%9D.pdf`, "private, max-age=31536000, immutable"},
-		{"text named as a page", "/api/things/3/" + txt.Name, 3, 200, "text/plain; charset=utf-8", `attachment; filename=notes.html.txt`, "private, max-age=31536000, immutable"},
-		{"a CSV", "/api/things/4/" + csv.Name, 4, 200, "text/plain; charset=utf-8", `attachment; filename=stock.csv`, "private, max-age=31536000, immutable"},
+		{"a PDF", "/api/things/2/" + pdf.Name, 2, 200, "application/pdf", `attachment; filename*=utf-8''Quote%20%E2%80%9CMay%E2%80%9D.pdf`, "private, no-store"},
+		{"text named as a page", "/api/things/3/" + txt.Name, 3, 200, "text/plain; charset=utf-8", `attachment; filename=notes.html.txt`, "private, no-store"},
+		{"a CSV", "/api/things/4/" + csv.Name, 4, 200, "text/plain; charset=utf-8", `attachment; filename=stock.csv`, "private, no-store"},
 		{"a record with no file", "/api/things/5/photo", 5, 404, "text/plain; charset=utf-8", "", ""},
 		{"no record", "/api/things/9/photo", 9, 404, "text/plain; charset=utf-8", "", ""},
 	} {
@@ -164,6 +164,39 @@ func TestServeFile(t *testing.T) {
 	if w.Code != 404 {
 		t.Errorf("a column never set: %d", w.Code)
 	}
+}
+
+// stalled is a download that has started and goes no further until let go.
+type stalled struct {
+	*httptest.ResponseRecorder
+	started, release chan struct{}
+}
+
+func (s stalled) Write(b []byte) (int, error) {
+	select {
+	case s.started <- struct{}{}:
+	default:
+	}
+	<-s.release
+	return s.ResponseRecorder.Write(b)
+}
+
+func TestServeFileLetsGoOfTheDatabase(t *testing.T) {
+	a := filesApp(t)
+	pdf, _ := save(a, Documents, "quote.pdf", []byte("%PDF-1.7\n"))
+	a.DB.Exec(`INSERT INTO things (id, photo) VALUES (1, ?)`, pdf.Name)
+	w := stalled{httptest.NewRecorder(), make(chan struct{}, 1), make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		a.ServeFile(w, httptest.NewRequest(http.MethodGet, "/api/things/1/"+pdf.Name, nil), `SELECT photo FROM things WHERE id = 1`)
+		close(done)
+	}()
+	<-w.started
+	if inUse := a.DB.Stats().InUse; inUse != 0 {
+		t.Errorf("a download holds %d database connections", inUse)
+	}
+	close(w.release)
+	<-done
 }
 
 func TestSweep(t *testing.T) {

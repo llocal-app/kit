@@ -720,7 +720,7 @@ The sample's items have both kinds: a photo, and files people add.
 | To keep | Where | The person adds it | It shows |
 |---|---|---|---|
 | One photo of each record (a dog, a product) | a column, `photo TEXT NOT NULL DEFAULT ''` | `ui-upload` in its dialog | `ui-thumb` leading its rows (unless they lead with a check) and topping its cards; whole under its page head |
-| One file of each record, a photo or a document (a receipt) | a column the same way | `ui-upload kind="file"` in its dialog | a fact: `ui-thumb`, or a link that downloads it |
+| One file of each record, a photo or a document (a receipt) | a column the same way, and `receipt_name` for `f.Original`, the `ServeFile` query's second column | `ui-upload kind="file"` in its dialog | a fact: `ui-thumb`, or a link that downloads it |
 | Any number of photos or files of a record | a table as `item_files`, its record's id `ON DELETE CASCADE` | `ui-file-button` in its page's Files section, sent at once | that section's list |
 
 In `api.go` the kit does the risky part. `app.SaveFile(w, r, kit.Photos)` (`kit.Documents`
@@ -728,11 +728,16 @@ for any file) reads the file a request sends, knows its kind by its bytes, and s
 a name it makes. When it is over the limit (5 MB for a photo, 10 MB for a file), of a kind it
 doesn't take, or the app's storage is full, it answers the person itself ("That photo is over
 5 MB, the most this app takes. Pick a smaller one.", "That kind of file can’t be added here.
-Pick ..", "This app’s storage is full. ..") and gives false. Then the route writes the name
-(and, in a row of `item_files`, `f.Original` and `f.Size`) to a record the person may change
-("their own only" adds `AND user_id = ?` to its `WHERE`), and publishes:
+Pick ..", "This app’s storage is full. ..") and gives false. The order is the rule: first the
+route looks the record up with the same `WHERE` its write uses (`itemThere`; "their own only"
+adds `AND user_id = ?`, a group rule answers 403), so nothing is stored for a record that isn't
+there or that the person may not change; then `SaveFile`; then it writes the name (and, in a
+row of `item_files`, `f.Original` and `f.Size`) and publishes:
 
 ```go
+if !itemThere(w, r, app, r.PathValue("id")) {
+	return
+}
 f, ok := app.SaveFile(w, r, kit.Photos)
 if !ok {
 	return
@@ -743,7 +748,8 @@ answerItem(w, live, app.DB.QueryRowContext(r.Context(),
 
 `app.ServeFile` sends one, found by a query that reads its record as the record's read does
 (with the same `AND user_id = ?`) and checks the name the address ends with. A photo shows
-in the page; anything else downloads, named by the query's second column:
+in the page, and the browser keeps it; anything else downloads, named by the query's second
+column, and no copy is kept:
 
 ```go
 app.ServeFile(w, r, `SELECT file, name FROM item_files WHERE id = ? AND file = ?`, r.PathValue("id"), r.PathValue("name"))

@@ -92,21 +92,23 @@ func (a *App) SaveFile(w http.ResponseWriter, r *http.Request, k Kind) (File, bo
 	}
 	base := strings.ToLower(rand.Text())
 	part := base + ".part"
-	f, err := a.Files.OpenFile(part, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return File{}, false
-	}
-	size, err := io.Copy(f, body)
-	if err == nil {
-		err = f.Sync()
-	}
-	if err == nil && ext == "zip" {
-		ext = office(f, size)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
+	size, err := func() (int64, error) {
+		f, err := a.Files.OpenFile(part, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return 0, err
+		}
+		size, err := io.Copy(f, body)
+		if err == nil {
+			err = f.Sync()
+		}
+		if err == nil && ext == "zip" {
+			ext = office(f, size)
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return size, err
+	}()
 	name := base + "." + ext
 	if err == nil && slices.Contains(k.Types, ext) {
 		err = os.Rename(filepath.Join(a.Files.Name(), part), filepath.Join(a.Files.Name(), name))
@@ -186,15 +188,15 @@ func cleanName(s string) string {
 
 // ServeFile answers with the file query finds, so the query is where the route checks that the
 // person may see the record it belongs to. Its first column is the name SaveFile gave the file;
-// a second, if it has one, the name it downloads as. A photo shows in the page; anything else
-// downloads. When the address ends with the file's name, as it should, browsers keep it for good.
+// a second, if it has one, the name it downloads as. A photo shows in the page, and when its
+// address ends with its name, as it should, browsers keep it for good; anything else downloads,
+// and no browser keeps a copy.
 func (a *App) ServeFile(w http.ResponseWriter, r *http.Request, query string, args ...any) {
 	rows, err := a.DB.QueryContext(r.Context(), query, args...)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
 	var found, saved sql.NullString
 	cols, err := rows.Columns()
 	if err == nil && rows.Next() {
@@ -202,6 +204,8 @@ func (a *App) ServeFile(w http.ResponseWriter, r *http.Request, query string, ar
 	} else if err == nil {
 		err = rows.Err()
 	}
+	// The read ends here, not with the download, which can be slow.
+	rows.Close()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -231,13 +235,14 @@ func (a *App) ServeFile(w http.ResponseWriter, r *http.Request, query string, ar
 	h.Set("Content-Type", t.media)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-	h.Set("Cache-Control", "private, no-cache")
-	if strings.HasSuffix(r.URL.Path, "/"+name) {
-		h.Set("Cache-Control", "private, max-age=31536000, immutable")
-	}
 	if strings.HasPrefix(t.media, "image/") {
 		h.Set("Content-Disposition", "inline")
+		h.Set("Cache-Control", "private, no-cache")
+		if strings.HasSuffix(r.URL.Path, "/"+name) {
+			h.Set("Cache-Control", "private, max-age=31536000, immutable")
+		}
 	} else {
+		h.Set("Cache-Control", "private, no-store")
 		download = cmp.Or(cleanName(download), name)
 		if e := strings.ToLower(path.Ext(download)); known && e != "."+ext && !slices.Contains(t.also, e) {
 			download += "." + ext
@@ -271,10 +276,22 @@ func (a *App) sweep(ctx context.Context) error {
 	if len(unused) == 0 {
 		return nil
 	}
-	cols, err := a.DB.QueryContext(ctx, `SELECT m.name, c.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c WHERE m.type = 'table'`)
+	// One read of the whole database, so a name an app moves from one table to another while
+	// the sweep reads is seen in one of them. It doesn't hold the writer's turn: writes go on.
+	conn, err := a.DB.Conn(ctx)
 	if err != nil {
 		return err
 	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	cols, err := conn.QueryContext(ctx, `SELECT m.name, c.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c WHERE m.type = 'table'`)
+	if err != nil {
+		return err
+	}
+	defer cols.Close()
 	var columns [][2]string
 	for cols.Next() {
 		var c [2]string
@@ -288,7 +305,7 @@ func (a *App) sweep(ctx context.Context) error {
 	}
 	quote := func(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 	for _, c := range columns {
-		rows, err := a.DB.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE typeof(%[1]s) = 'text'`, quote(c[1]), quote(c[0])))
+		rows, err := conn.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE typeof(%[1]s) = 'text'`, quote(c[1]), quote(c[0])))
 		if err != nil {
 			return err
 		}

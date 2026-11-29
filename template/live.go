@@ -26,16 +26,20 @@ func newHub() *hub {
 }
 
 // publish tells every open page what changed, one name or several:
-// live.publish("requests", "contractors"). A page too far behind misses it, and reads
-// everything again when its stream opens again.
+// live.publish("requests", "contractors"). A page too far behind to take it has its stream
+// ended: it opens it again and reads everything.
 func (h *hub) publish(whats ...string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+pages:
 	for page := range h.pages {
 		for _, what := range whats {
 			select {
 			case page <- what:
 			default:
+				close(page)
+				delete(h.pages, page)
+				continue pages
 			}
 		}
 	}
@@ -69,7 +73,10 @@ func (h *hub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		select {
-		case what := <-page:
+		case what, open := <-page:
+			if !open {
+				return
+			}
 			msg = "data: " + what + "\n\n"
 		case <-time.After(25 * time.Second):
 			msg = ":\n\n"
