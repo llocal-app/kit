@@ -60,7 +60,7 @@ export class Field {
   protected readonly value = computed(() => this.control()?.state().value() as unknown);
   protected readonly optional = computed(() => {
     const state = this.control()?.state();
-    return !!state && !state.required() && /^(text|email|tel|url|number|date|time|textarea)$/.test(this.type());
+    return !!state && !state.required() && (/^(text|email|tel|url|number|date|time|textarea)$/.test(this.type()) || this.element()?.tagName === 'UI-UPLOAD');
   });
   protected readonly shown = computed(() => {
     if (!this.control() || (this.type() !== 'date' && this.type() !== 'time')) return '';

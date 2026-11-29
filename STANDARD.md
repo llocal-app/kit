@@ -187,9 +187,14 @@ func listOrders(app *kit.App) http.HandlerFunc {
 - A route that answers 500 or more is logged with the first line it wrote, so use
   `http.Error(w, err.Error(), http.StatusInternalServerError)` for what fails.
 - `app.Files` is an `*os.Root` at `$LLOCAL_DATA/files`: names cannot escape it.
-  `app.Files.Create(id)`, `app.Files.Open(id)`, `app.Files.Remove(id)`, and
-  `http.ServeFileFS(w, r, app.Files.FS(), id)` to send one. Name files by id, not by the
-  name the person uploaded.
+- A file a person adds: `f, ok := app.SaveFile(w, r, kit.Photos)` (or `kit.Documents`, or a
+  `kit.Kind` of the app's own) stores the request's body under a name the kit makes, once its
+  bytes show it is a kind the app takes and it is small enough; otherwise it answers the
+  person with a sentence and `ok` is false. Keep `f.Name` in the record. `app.ServeFile(w, r,
+  query, args...)` sends the file the query finds (its name, then the name it downloads as):
+  the query is where the route checks the person may see it. Photos show in the page,
+  anything else downloads, never as a page of the app's own. A file `SaveFile` made goes once
+  no value in the database names it, so a route never removes one.
 - `kit.CurrentUser(r)` is the person signed in: `ID`, `Email`, `Name`, `Groups`, `Company`,
   `Guest`. It is nil on machine paths and scheduled calls, and on a page open to the public
   when the visitor is not signed in.

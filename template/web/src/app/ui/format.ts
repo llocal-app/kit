@@ -152,8 +152,22 @@ export function quote(name: string): string {
   return `“${name.length > 28 ? name.slice(0, 27).trimEnd() + '…' : name}”`;
 }
 
+/** A sentence for the person that the page itself says, as said() gives it: throw new Sentence('..'). */
+export class Sentence extends Error {}
+
+/** A file's size: "830 KB", "2.4 MB". {{ file.size | bytes }} */
+@Pipe({ name: 'bytes' })
+export class BytesPipe implements PipeTransform {
+  transform(n: number): string {
+    if (n < 1024) return `${n} bytes`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024).toLocaleString()} KB`;
+    return `${(n / 1024 / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`;
+  }
+}
+
 /** The sentence a failed call came back with: the server's own words, or what to do. */
 export function said(e: unknown): string {
+  if (e instanceof Sentence) return e.message;
   if (e instanceof HttpErrorResponse) {
     if (typeof e.error === 'string' && e.error.trim() && e.status < 500) return e.error.trim();
     if (e.status === 0) return "Couldn’t reach the app. Check your connection, then try again.";

@@ -7,11 +7,11 @@ out of its design system: read DESIGN.md before you make or change a screen.
 
 ## Replacing the sample
 
-The template's sample is a list of items. A new app deletes it all: `web/src/app/items.ts`,
-`item.ts` and `item-dialog.ts`; `Item`, `ItemDraft` and every items member of `Api` in
-`api.ts` (`items`, `itemList`, `addItem`, `updateItem`, `removeItem`); the items routes and
-handlers in `api.go`; and `db/migrations/001_items.sql`, in place of which it writes its own
-`001`. Nothing in `web/src/app/ui/` or `web/src/styles/` uses the sample: keep them all, with
+The template's sample is a list of items, with a photo and files. A new app deletes it all:
+`web/src/app/items.ts`, `item.ts` and `item-dialog.ts`; in `api.ts`, `Item`, `ItemDraft`,
+`ItemFile` and every member of `Api` named for items (`items`, `itemFiles`, `addItem`..); the
+item routes and handlers in `api.go`; and `db/migrations/001_items.sql`, in place of which it
+writes its own `001`. Nothing in `web/src/app/ui/` or `web/src/styles/` uses the sample: keep them all, with
 `ui/gallery.ts`. Then it sets `appName` and `nav` in `app.ts`, `<title>` in `index.html`, and
 the routes in `app.routes.ts`.
 
@@ -71,6 +71,8 @@ the routes in `app.routes.ts`.
 | One of a fixed few (a status, a level) | `TEXT` with a `CHECK (status IN (...))` | its type, once | `string`; a select |
 | Several of a fixed few | `TEXT`, a JSON array | `string[]` | `string[]`; `ui-choices` |
 | Another record | `INTEGER REFERENCES` | `number` | `string`, `''` for none; a select; send `Number(..)`, 0 for none, which api.go stores with `NULLIF(?, 0)` |
+| A photo; one file (a receipt) | `TEXT NOT NULL DEFAULT ''`: the name `app.SaveFile` gave it | `string` | `FileValue`; `ui-upload`, `kind="file"` for a file |
+| Any number of photos or files | a table of its own, as `item_files` | its own kind | none: each is sent as it is picked |
 
 - A fixed list of choices is written once in each language: `export const services =
   ['Bath', 'Full groom'] as const` in api.ts, and a slice api.go checks with
@@ -111,8 +113,8 @@ DESIGN.md has the rest, with the code for each pattern. Its rules:
 ## Never
 
 - A login, sign-up, password or session of its own. Sign out is a link to `/_llocal/logout`.
-- Another database, or a file anywhere but `$LLOCAL_DATA`. Uploads of photos or files are
-  not supported: leave them out and say so in your last message.
+- Another database, or a file anywhere but `$LLOCAL_DATA`. A photo or file people add is
+  stored by `app.SaveFile` and sent by `app.ServeFile` (DESIGN.md, "Photos and files").
 - A Node server, rendering on a server while the app runs, or hydration: `"/"` is
   prerendered when the app is built, and llocal answers every path with that page.
 - A secret in the code: name it under `secrets` in `llocal.json` and read it from the

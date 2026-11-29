@@ -2,8 +2,9 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormField, FormRoot, form, maxLength, min, required, validate } from '@angular/forms/signals';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import {
-  AgoPipe, Avatar, Choices, ClockPipe, CountPipe, DayPipe, Dialog, DurationPipe, Empty, Field, Icon, MoneyPipe, MonthPipe, NumPipe, Period,
-  Problem, Search, Segmented, SignedPipe, Skeleton, Stepper, TimePipe, Toasts, addDays, saving, today, weekStart,
+  AgoPipe, Avatar, BytesPipe, Choices, ClockPipe, CountPipe, DayPipe, Dialog, DurationPipe, Empty, Field, FileButton, FileValue, Icon, MoneyPipe,
+  MonthPipe, NumPipe, Period, Problem, Search, Segmented, SignedPipe, Skeleton, Stepper, Thumb, TimePipe, Toasts, Upload, addDays, quote, saving,
+  today, weekStart,
 } from '.';
 
 // Every building block of the design system, with made-up records, as DESIGN.md shows them:
@@ -12,13 +13,23 @@ import {
 // see it), but it is built with the app, so every snippet here still builds. Leave it as it is.
 
 type Status = 'Draft' | 'Sent' | 'Paid' | 'Late';
+
+/** A made-up photo: hills under a sun, in one hue. */
+const picture = (hue: number) =>
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 300 200"><defs><linearGradient id="g" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue} 50% 84%)"/><stop offset="1" stop-color="hsl(${hue} 42% 66%)"/></linearGradient></defs>` +
+      `<rect width="300" height="200" fill="url(#g)"/><circle cx="222" cy="58" r="24" fill="hsl(${hue} 70% 94%)"/>` +
+      `<path d="M0 200V128l70-52 60 46 54-38 116 86v30z" fill="hsl(${hue} 34% 46%)"/></svg>`,
+  );
 type Booking = { id: number; day: string; time: string; dog: string; client: string; service: string; minutes: number; status: 'Booked' | 'Done' | 'No-show' };
 
 @Component({
   selector: 'app-gallery',
   imports: [
-    AgoPipe, Avatar, Choices, ClockPipe, CountPipe, DayPipe, Dialog, DurationPipe, Empty, Field, FormField, FormRoot, Icon, MoneyPipe,
-    MonthPipe, NumPipe, Period, Problem, RouterLink, RouterLinkActive, Search, Segmented, SignedPipe, Skeleton, Stepper, TimePipe,
+    AgoPipe, Avatar, BytesPipe, Choices, ClockPipe, CountPipe, DayPipe, Dialog, DurationPipe, Empty, Field, FileButton, FormField, FormRoot, Icon,
+    MoneyPipe, MonthPipe, NumPipe, Period, Problem, RouterLink, RouterLinkActive, Search, Segmented, SignedPipe, Skeleton, Stepper, Thumb,
+    TimePipe, Upload,
   ],
   styles: `
     .part { margin-bottom: var(--space-4); color: var(--ink-mute); font-size: var(--text-sm); font-weight: var(--weight-strong); }
@@ -309,6 +320,71 @@ type Booking = { id: number; day: string; time: string; dog: string; client: str
     </section>
 
     <section class="section">
+      <h2 class="part">Photos: in rows, on cards, on a record’s page, as a fact</h2>
+      <div class="demo stack">
+        <ul class="list">
+          @for (product of pictured; track product.id) {
+            <li class="row">
+              <ui-thumb [src]="product.photo" />
+              <a class="row-main" [routerLink]="['/products', product.id]">
+                <span class="row-title">{{ product.name }}</span>
+                <span class="row-meta"><span>{{ product.supplier }}</span><span>{{ product.price | money }}</span></span>
+              </a>
+              <span class="row-end"><ui-icon name="chevron-right" /></span>
+            </li>
+          }
+        </ul>
+        <div class="cards">
+          @for (product of pictured; track product.id) {
+            <a class="card" [routerLink]="['/products', product.id]">
+              <ui-thumb [src]="product.photo" />
+              <h3>{{ product.name }}</h3>
+              <p>{{ product.supplier }}</p>
+            </a>
+          }
+        </div>
+        <div>
+          <a class="photo" [href]="pictured[0].photo" target="_blank"><img [src]="pictured[0].photo" [alt]="'Photo of ' + pictured[0].name" /></a>
+          <dl class="facts">
+            <div><dt>Label</dt><dd><ui-thumb [src]="pictured[1].photo" /></dd></div>
+            <div><dt>Supplier</dt><dd>{{ pictured[1].supplier }}</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="part">Adding photos and files</h2>
+      <div class="demo stack">
+        <div class="form">
+          <ui-field label="Photo"><ui-upload [(value)]="noPhoto" /></ui-field>
+          <ui-field label="Photo"><ui-upload [(value)]="aPhoto" /></ui-field>
+          <ui-field label="Receipt"><ui-upload kind="file" [(value)]="aFile" /></ui-field>
+        </div>
+        <section>
+          <div class="section-head">
+            <h2>Files</h2>
+            <ui-file-button label="Add a file" [send]="addFile" />
+          </div>
+          <ul class="list">
+            @for (file of files(); track file.id) {
+              <li class="row" animate.enter="enter" animate.leave="leave">
+                <ui-thumb [src]="file.address" [name]="file.name" />
+                <a class="row-main" [href]="file.address" [attr.download]="file.name">
+                  <span class="row-title">{{ file.name }}</span>
+                  <span class="row-meta"><span>{{ file.size | bytes }}</span><span>{{ file.by }}, {{ file.at | ago }}</span></span>
+                </a>
+                <span class="row-end">
+                  <button type="button" class="btn quiet icon" [attr.aria-label]="'Delete ' + file.name" (click)="removeFile(file)"><ui-icon name="trash" /></button>
+                </span>
+              </li>
+            }
+          </ul>
+        </section>
+      </div>
+    </section>
+
+    <section class="section">
       <h2 class="part">Empty, loading, failed</h2>
       <div class="demo stack">
         <ui-empty icon="inbox" heading="No orders yet">
@@ -395,6 +471,28 @@ export class Gallery {
     { id: 2, reason: 'Rush on Saturday morning', by: 'Sam Lee', at: this.added, change: -3 },
     { id: 1, reason: 'Delivery from Cowboy Roasters', by: 'Dana Ruiz', at: this.added, change: 4 },
   ];
+
+  protected readonly pictured = [
+    { id: 1, name: 'Espresso beans, 1 kg', supplier: 'Cowboy Roasters', price: 24, photo: picture(28) },
+    { id: 2, name: 'Oat milk, 1 l', supplier: 'Valley Foods', price: 3.5, photo: picture(200) },
+    { id: 3, name: '12 oz cups', supplier: 'Valley Foods', price: 0.12, photo: '' },
+  ];
+  protected readonly noPhoto = signal<FileValue>(null);
+  protected readonly aPhoto = signal<FileValue>(picture(140));
+  protected readonly aFile = signal<FileValue>(new File([new Uint8Array(248_000)], 'Quote 2026-118.pdf', { type: 'application/pdf' }));
+  protected readonly files = signal([
+    { id: 1, name: 'Quote 2026-118.pdf', size: 248_000, by: 'Dana Ruiz', at: this.added, address: 'files/quote.pdf' },
+    { id: 2, name: 'Broken sign.jpg', size: 412_000, by: 'Sam Lee', at: this.added, address: picture(10) },
+  ]);
+  protected readonly addFile = async (file: File) => {
+    await new Promise(done => setTimeout(done, 600));
+    this.files.update(all => [...all, { id: all.length + 1, name: file.name, size: file.size, by: 'Dana Ruiz', at: new Date().toISOString(), address: URL.createObjectURL(file) }]);
+  };
+
+  protected removeFile(file: { id: number; name: string }) {
+    this.files.update(all => all.filter(f => f.id !== file.id));
+    this.toasts.show(`Deleted ${quote(file.name)}`);
+  }
 
   protected readonly comments = [
     { id: 1, by: 'Priya Natarajan', rating: 5, at: this.added, text: 'The best thing we read this year. The middle drags a little, but the last fifty pages are worth it.' },

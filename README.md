@@ -75,6 +75,9 @@ and their ranges are in [BENCHMARK.md](BENCHMARK.md).
   `/healthz`.
 - **One SQLite file**, `$LLOCAL_DATA/app.db`, with uploaded files beside it in
   `$LLOCAL_DATA/files`. Tables are made by numbered `.sql` files in `db/migrations`.
+  `app.SaveFile` and `app.ServeFile` take a person's photos and files in and send them back
+  safely: the kind by the bytes, a size cap, names the server makes, photos shown and
+  everything else downloaded, and a file gone once no record names it.
 - **No login screen.** The kit checks a signed token on each request and hands the route the
   person: `kit.CurrentUser(r)`, with a stable id, email, name, groups and company.
 - **`llocal.json`** at the root says how to build and start it and what it needs: secrets by

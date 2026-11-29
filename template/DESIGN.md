@@ -94,6 +94,7 @@ First match.
 | One record with a long text (written in paragraphs) or records of its own | its own page (`<kinds>/:id`) |
 | One record with neither | no page: its row opens its dialog |
 | Texts people write (comments, reviews) | a `.list` of rows with a `.row-text` |
+| A photo of each record, or files people add to one | "Photos and files" below |
 | A one-of-a-kind record (the next meeting) | on the first screen, in stat tiles or `.facts`; Edit in the page head's `.actions` opens its dialog |
 | Two to four numbers that sum up a screen | stat tiles: `.stats`, between the page head and the toolbar |
 | The parts of one record | `.section`s one under another; with four parts or more, `.tabs` |
@@ -128,6 +129,7 @@ Which control for which value (AGENTS.md says how each is stored):
 | A rating out of five | `<select>`: "No rating", then "1 of 5" to "5 of 5"; shown as "4 of 5" |
 | Several of a fixed few | `ui-choices` |
 | Yes or no | a checkbox in a `label.checkbox` |
+| A photo; one file, a photo or a document (a receipt) | `ui-upload`; `ui-upload kind="file"` |
 
 ## The patterns
 
@@ -219,7 +221,7 @@ protected readonly shown = computed(() => {
 
 A list without search or filter leaves out the toolbar and uses `api.itemList()` for
 `shown()`. A row is `.row`: at most one lead (a `.check`, a `ui-avatar` in a list of people,
-or a `.row-time`), its `.row-main` (an `<a routerLink>` to the record's page, a `<button>`
+a `ui-thumb` in a list of things with photos, or a `.row-time`), its `.row-main` (an `<a routerLink>` to the record's page, a `<button>`
 that opens its dialog, or a `<div>` when it does neither) holding `.row-title` and a
 `.row-meta` of two or three short facts, then `.row-end`: a badge, a value, one action, and
 `<ui-icon name="chevron-right" />` when the row goes to a page. A person in a row is their
@@ -245,15 +247,16 @@ readonly itemList = computed(() => (this.items.hasValue() ? this.items.value().f
 
 ```ts
 async addItem(draft: ItemDraft) {
-  await firstValueFrom(this.http.post<Item>('/api/items', draft));
+  const item = await firstValueFrom(this.http.post<Item>('/api/items', draft));
   this.items.reload();
+  return item;
 }
 
 /** The change shows at once; the reload after it confirms it, or puts it back if it failed. */
 async updateItem(id: number, change: Partial<ItemDraft & Pick<Item, 'done'>>) {
   this.items.update(items => items?.map(i => (i.id === id ? { ...i, ...change } : i)));
   try {
-    await firstValueFrom(this.http.patch<Item>(`/api/items/${id}`, change));
+    return await firstValueFrom(this.http.patch<Item>(`/api/items/${id}`, change));
   } finally {
     this.items.reload();
   }
@@ -444,7 +447,9 @@ protected readonly api = inject(Api);
 protected readonly router = inject(Router);
 private readonly toasts = inject(Toasts);
 protected readonly item = computed(() => this.api.itemList().find(i => i.id === Number(this.id())));
+protected readonly files = computed(() => this.api.itemFileList().filter(f => f.item_id === this.item()?.id));
 protected readonly editing = signal(false);
+protected readonly addFile = (file: File) => this.api.addItemFile(this.item()!, file);
 ```
 
 ```html
@@ -460,6 +465,9 @@ protected readonly editing = signal(false);
     </div>
     <button type="button" class="btn primary" (click)="toggle(item)"><ui-icon name="check" />{{ item.done ? 'Mark not done' : 'Mark done' }}</button>
   </header>
+  @if (api.itemPhoto(item); as photo) {
+    <a class="photo" [href]="photo" target="_blank"><img [src]="photo" [alt]="'Photo of ' + item.title" /></a>
+  }
   @let status = statusOf(item);
   <dl class="facts">
     <div><dt>Status</dt><dd><span class="badge" [class]="status.tone">{{ status.label }}</span></dd></div>
@@ -471,6 +479,30 @@ protected readonly editing = signal(false);
       <p class="prose">{{ item.note }}</p>
     } @else {
       <p class="meta">No note yet.</p>
+    }
+  </section>
+  <section class="section">
+    <div class="section-head">
+      <h2>Files</h2>
+      <ui-file-button label="Add a file" [send]="addFile" />
+    </div>
+    @if (files().length) {
+      <ul class="list">
+        @for (file of files(); track file.id) {
+          <li class="row" animate.enter="enter" animate.leave="leave">
+            <ui-thumb [src]="api.itemFileAddress(file)" [name]="file.name" />
+            <a class="row-main" [href]="api.itemFileAddress(file)" [attr.download]="file.name">
+              <span class="row-title">{{ file.name }}</span>
+              <span class="row-meta"><span>{{ file.size | bytes }}</span><span>{{ file.by }}, {{ file.created_at | ago }}</span></span>
+            </a>
+            <span class="row-end">
+              <button type="button" class="btn quiet icon" [attr.aria-label]="'Delete ' + file.name" (click)="api.removeItemFile(file)"><ui-icon name="trash" /></button>
+            </span>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="meta">No files yet.</p>
     }
   </section>
   <app-item-dialog [item]="item" [(open)]="editing" (removed)="router.navigate(['/'])" />
@@ -487,6 +519,8 @@ protected readonly editing = signal(false);
 ```
 
 A phone number or an email in the facts is a link: `<a href="tel:+15555550147">`, `mailto:`.
+The photo and the Files section are there because items have them ("Photos and files"); a
+record without them leaves them out.
 
 ### Adding and editing: one dialog, for the list and the page
 
@@ -501,8 +535,9 @@ readonly open = model(false);
 /** After Delete, for a page that showed the item to go back to the list. */
 readonly removed = output();
 private readonly api = inject(Api);
+private readonly toasts = inject(Toasts);
 
-private readonly draft = signal<ItemDraft>({ title: '', due: '', note: '' });
+private readonly draft = signal<ItemDraft & { photo: FileValue }>({ title: '', due: '', note: '', photo: null });
 protected readonly form = form(
   this.draft,
   item => {
@@ -512,9 +547,12 @@ protected readonly form = form(
   },
   {
     submission: saving(async () => {
-      const item = this.item();
-      await (item ? this.api.updateItem(item.id, this.draft()) : this.api.addItem(this.draft()));
+      const { photo, ...fields } = this.draft();
+      const editing = this.item();
+      const item = editing ? await this.api.updateItem(editing.id, fields) : await this.api.addItem(fields);
       this.open.set(false);
+      // The item is saved; a photo that fails says so without undoing it.
+      await this.api.setItemPhoto(item, photo).catch(e => this.toasts.show(`Saved ${quote(item.title)}, but not its photo. ${said(e)}`));
     }),
   },
 );
@@ -525,7 +563,7 @@ constructor() {
     if (!this.open()) return;
     untracked(() => {
       const item = this.item();
-      this.form().reset(item ? { title: item.title, due: item.due, note: item.note } : { title: '', due: '', note: '' });
+      this.form().reset(item ? { title: item.title, due: item.due, note: item.note, photo: this.api.itemPhoto(item) || null } : { title: '', due: '', note: '', photo: null });
     });
   });
 }
@@ -544,6 +582,7 @@ protected remove(item: Item) {
       <ui-field label="Title"><input [formField]="form.title" autocomplete="off" autofocus /></ui-field>
       <ui-field label="Due" help="The day it needs to be done by."><input type="date" [formField]="form.due" /></ui-field>
       <ui-field label="Note"><textarea [formField]="form.note" rows="3"></textarea></ui-field>
+      <ui-field label="Photo"><ui-upload [formField]="form.photo" /></ui-field>
       @for (error of form().errors(); track error) {
         <p class="form-error" role="alert"><ui-icon name="alert" />{{ error.message }}</p>
       }
@@ -560,10 +599,10 @@ protected remove(item: Item) {
 ```
 
 The component imports `FormField` and `FormRoot` (from `@angular/forms/signals`), and
-`Dialog` and `Field` (from `./ui`). Each control sits in a `ui-field`, which gives it its
-label, shows its help, and shows its error once the person leaves it or tries to save. A text
-box or text area that isn't required says "optional". A day or a time shows as the app writes
-them, or "Pick a day". The first field has `autofocus`.
+`Dialog`, `Field` and, for a photo, `Upload` (from `./ui`). Each control sits in a `ui-field`,
+which gives it its label, shows its help, and shows its error once the person leaves it or
+tries to save. A text box, text area or photo that isn't required says "optional". A day or a
+time shows as the app writes them, or "Pick a day". The first field has `autofocus`.
 
 ### Fields and rules
 
@@ -641,6 +680,7 @@ fits. A select of other records holds the id as a string; api.ts sends `Number(.
 | A tick, a stepper, a row's action | the row changes; no toast |
 | Deleting | `api.remove..(record)`: it goes from every screen, and a toast `Deleted “name”` with Undo |
 | A write that fails from a row | `toasts.show(said(e))` |
+| A file added from a section | it joins the list; no toast (`ui-file-button` shows why one wasn't) |
 | A write that fails in a form | the form's error, from `saving()` |
 
 ```ts
@@ -672,6 +712,63 @@ says the action again:
   </footer>
 </ui-dialog>
 ```
+
+### Photos and files
+
+The sample's items have both kinds: a photo, and files people add.
+
+| To keep | Where | The person adds it | It shows |
+|---|---|---|---|
+| One photo of each record (a dog, a product) | a column, `photo TEXT NOT NULL DEFAULT ''` | `ui-upload` in its dialog | `ui-thumb` leading its rows (unless they lead with a check) and topping its cards; whole under its page head |
+| One file of each record, a photo or a document (a receipt) | a column the same way | `ui-upload kind="file"` in its dialog | a fact: `ui-thumb`, or a link that downloads it |
+| Any number of photos or files of a record | a table as `item_files`, its record's id `ON DELETE CASCADE` | `ui-file-button` in its page's Files section, sent at once | that section's list |
+
+In `api.go` the kit does the risky part. `app.SaveFile(w, r, kit.Photos)` (`kit.Documents`
+for any file) reads the file a request sends, knows its kind by its bytes, and stores it under
+a name it makes. When it is over the limit (5 MB for a photo, 10 MB for a file), of a kind it
+doesn't take, or the app's storage is full, it answers the person itself ("That photo is over
+5 MB, the most this app takes. Pick a smaller one.", "That kind of file can’t be added here.
+Pick ..", "This app’s storage is full. ..") and gives false. Then the route writes the name
+(and, in a row of `item_files`, `f.Original` and `f.Size`) to a record the person may change
+("their own only" adds `AND user_id = ?` to its `WHERE`), and publishes:
+
+```go
+f, ok := app.SaveFile(w, r, kit.Photos)
+if !ok {
+	return
+}
+answerItem(w, live, app.DB.QueryRowContext(r.Context(),
+	`UPDATE items SET photo = ? WHERE id = ? RETURNING `+itemColumns, f.Name, r.PathValue("id")))
+```
+
+`app.ServeFile` sends one, found by a query that reads its record as the record's read does
+(with the same `AND user_id = ?`) and checks the name the address ends with. A photo shows
+in the page; anything else downloads, named by the query's second column:
+
+```go
+app.ServeFile(w, r, `SELECT file, name FROM item_files WHERE id = ? AND file = ?`, r.PathValue("id"), r.PathValue("name"))
+```
+
+The routes: `PUT` and `DELETE /api/items/{id}/photo` and `GET /api/items/{id}/photo/{name}`;
+`GET /api/item-files`, `POST /api/item-files?item=7&name=quote.pdf` (the body is the file),
+`GET /api/item-files/{id}/{name}` and `DELETE /api/item-files/{id}`. No route removes a file:
+delete the record or change its column, and the kit removes each file no record names any
+more, minutes later. So a delete with Undo works as for any record.
+
+A file only one group may see (a signed form, staff only): its three routes answer 403 to
+anyone else, as that group's writes do, and every read gives the others its column as `''`,
+so the page shows them neither the file nor that there is one. A download with no name of
+its own passes a fixed one as the query's second column (`'Claim form'`); the kit adds the
+ending.
+
+`Api` has each one's address (`itemPhoto(item)`, `itemFileAddress(file)`, `''` for none),
+`setItemPhoto`, which the dialog calls once the record is saved (it sends a File picked and
+deletes a photo removed), and `addItemFile` and `removeItemFile` (Undo, as `removeItem`). A
+field's value (`FileValue`) is the address of what the record has, the File picked, or null.
+The page draws a photo again before it sends it: at most 1,600 pixels, the right way up,
+without where it was taken; one it can't open, or a file over 10 MB, gets its sentence before
+anything is sent. `<ui-thumb [src]="api.itemPhoto(item)" />` goes first in a `.row`, before
+its `.row-main`, and first in a `.card`; with no photo it is a blank tile.
 
 ### Notices
 
@@ -786,9 +883,9 @@ First match on the description's words. A colour the person names is used as wri
 
 ## Not supported
 
-Photo or file uploads, charts, maps, a month grid, selecting many rows, drag and drop,
-sending email or texts, taking payments, dark mode. Leave them out, and say so in your last
-message.
+Charts, maps, a month grid, selecting many rows, drag and drop, video, editing a photo
+(cropping, drawing on it), sending email or texts, taking payments, dark mode. Leave them out,
+and say so in your last message.
 
 ## Never
 

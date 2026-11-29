@@ -1,7 +1,7 @@
 import { Component, effect, inject, input, model, output, signal, untracked } from '@angular/core';
 import { FormField, FormRoot, form, maxLength, required } from '@angular/forms/signals';
 import { Api, Item, ItemDraft } from './api';
-import { Dialog, Field, Icon, saving } from './ui';
+import { Dialog, Field, FileValue, Icon, Toasts, Upload, quote, said, saving } from './ui';
 
 /**
  * Adding and editing an item: one dialog, for the list and the item's page. With an item it
@@ -9,7 +9,7 @@ import { Dialog, Field, Icon, saving } from './ui';
  */
 @Component({
   selector: 'app-item-dialog',
-  imports: [Dialog, Field, FormField, FormRoot, Icon],
+  imports: [Dialog, Field, FormField, FormRoot, Icon, Upload],
   template: `
     <ui-dialog [heading]="item() ? 'Edit item' : 'New item'" [open]="open()" (closed)="open.set(false)">
       <form class="dialog-form" [formRoot]="form">
@@ -17,6 +17,7 @@ import { Dialog, Field, Icon, saving } from './ui';
           <ui-field label="Title"><input [formField]="form.title" autocomplete="off" autofocus /></ui-field>
           <ui-field label="Due" help="The day it needs to be done by."><input type="date" [formField]="form.due" /></ui-field>
           <ui-field label="Note"><textarea [formField]="form.note" rows="3"></textarea></ui-field>
+          <ui-field label="Photo"><ui-upload [formField]="form.photo" /></ui-field>
           @for (error of form().errors(); track error) {
             <p class="form-error" role="alert"><ui-icon name="alert" />{{ error.message }}</p>
           }
@@ -38,8 +39,9 @@ export class ItemDialog {
   /** After Delete, for a page that showed the item to go back to the list. */
   readonly removed = output();
   private readonly api = inject(Api);
+  private readonly toasts = inject(Toasts);
 
-  private readonly draft = signal<ItemDraft>({ title: '', due: '', note: '' });
+  private readonly draft = signal<ItemDraft & { photo: FileValue }>({ title: '', due: '', note: '', photo: null });
   protected readonly form = form(
     this.draft,
     item => {
@@ -49,9 +51,12 @@ export class ItemDialog {
     },
     {
       submission: saving(async () => {
-        const item = this.item();
-        await (item ? this.api.updateItem(item.id, this.draft()) : this.api.addItem(this.draft()));
+        const { photo, ...fields } = this.draft();
+        const editing = this.item();
+        const item = editing ? await this.api.updateItem(editing.id, fields) : await this.api.addItem(fields);
         this.open.set(false);
+        // The item is saved; a photo that fails says so without undoing it.
+        await this.api.setItemPhoto(item, photo).catch(e => this.toasts.show(`Saved ${quote(item.title)}, but not its photo. ${said(e)}`));
       }),
     },
   );
@@ -62,7 +67,7 @@ export class ItemDialog {
       if (!this.open()) return;
       untracked(() => {
         const item = this.item();
-        this.form().reset(item ? { title: item.title, due: item.due, note: item.note } : { title: '', due: '', note: '' });
+        this.form().reset(item ? { title: item.title, due: item.due, note: item.note, photo: this.api.itemPhoto(item) || null } : { title: '', due: '', note: '', photo: null });
       });
     });
   }

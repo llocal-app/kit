@@ -41,6 +41,7 @@ type App struct {
 	static   string
 	keys     identity.Keys
 	audience string
+	wrote    chan struct{}
 }
 
 // User is the person signed in, as the gateway vouches for them. ID is stable and never
@@ -89,6 +90,9 @@ func open() (*App, error) {
 	if err := os.MkdirAll(filesDir, 0o755); err != nil {
 		return nil, err
 	}
+	if err := removeParts(filesDir); err != nil {
+		return nil, err
+	}
 	files, err := os.OpenRoot(filesDir)
 	if err != nil {
 		return nil, err
@@ -109,8 +113,9 @@ func open() (*App, error) {
 		static:   rec.Static,
 		keys:     keys,
 		audience: u.Hostname(),
+		wrote:    make(chan struct{}, 1),
 	}
-	a.Use(middleware.Recoverer, logErrors, a.identify)
+	a.Use(middleware.Recoverer, logErrors, a.identify, a.noteWrites)
 	return a, nil
 }
 
@@ -146,6 +151,7 @@ func (h *head) Write(p []byte) (int, error) {
 // SIGTERM or SIGINT.
 func (a *App) Run() {
 	a.mount()
+	go a.sweeper()
 	srv := &http.Server{Addr: a.addr, Handler: a}
 	go func() {
 		if err := srv.ListenAndServe(); err != http.ErrServerClosed {

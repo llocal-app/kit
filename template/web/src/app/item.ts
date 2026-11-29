@@ -2,12 +2,12 @@ import { Component, computed, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api, Item } from './api';
 import { ItemDialog } from './item-dialog';
-import { AgoPipe, DayPipe, Empty, Icon, Problem, Skeleton, Toasts, said, today } from './ui';
+import { AgoPipe, BytesPipe, DayPipe, Empty, FileButton, Icon, Problem, Skeleton, Thumb, Toasts, said, today } from './ui';
 
-/** One item's page: what it is, when it's due, its note, and its next step. */
+/** One item's page: what it is, when it's due, its photo, note and files, and its next step. */
 @Component({
   selector: 'app-item',
-  imports: [AgoPipe, DayPipe, Empty, Icon, ItemDialog, Problem, RouterLink, Skeleton],
+  imports: [AgoPipe, BytesPipe, DayPipe, Empty, FileButton, Icon, ItemDialog, Problem, RouterLink, Skeleton, Thumb],
   template: `
     <a class="back" routerLink="/"><ui-icon name="chevron-left" />Items</a>
     @if (item(); as item) {
@@ -21,6 +21,9 @@ import { AgoPipe, DayPipe, Empty, Icon, Problem, Skeleton, Toasts, said, today }
         </div>
         <button type="button" class="btn primary" (click)="toggle(item)"><ui-icon name="check" />{{ item.done ? 'Mark not done' : 'Mark done' }}</button>
       </header>
+      @if (api.itemPhoto(item); as photo) {
+        <a class="photo" [href]="photo" target="_blank"><img [src]="photo" [alt]="'Photo of ' + item.title" /></a>
+      }
       @let status = statusOf(item);
       <dl class="facts">
         <div><dt>Status</dt><dd><span class="badge" [class]="status.tone">{{ status.label }}</span></dd></div>
@@ -32,6 +35,30 @@ import { AgoPipe, DayPipe, Empty, Icon, Problem, Skeleton, Toasts, said, today }
           <p class="prose">{{ item.note }}</p>
         } @else {
           <p class="meta">No note yet.</p>
+        }
+      </section>
+      <section class="section">
+        <div class="section-head">
+          <h2>Files</h2>
+          <ui-file-button label="Add a file" [send]="addFile" />
+        </div>
+        @if (files().length) {
+          <ul class="list">
+            @for (file of files(); track file.id) {
+              <li class="row" animate.enter="enter" animate.leave="leave">
+                <ui-thumb [src]="api.itemFileAddress(file)" [name]="file.name" />
+                <a class="row-main" [href]="api.itemFileAddress(file)" [attr.download]="file.name">
+                  <span class="row-title">{{ file.name }}</span>
+                  <span class="row-meta"><span>{{ file.size | bytes }}</span><span>{{ file.by }}, {{ file.created_at | ago }}</span></span>
+                </a>
+                <span class="row-end">
+                  <button type="button" class="btn quiet icon" [attr.aria-label]="'Delete ' + file.name" (click)="api.removeItemFile(file)"><ui-icon name="trash" /></button>
+                </span>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="meta">No files yet.</p>
         }
       </section>
       <app-item-dialog [item]="item" [(open)]="editing" (removed)="router.navigate(['/'])" />
@@ -54,7 +81,9 @@ export class ItemPage {
   protected readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
   protected readonly item = computed(() => this.api.itemList().find(i => i.id === Number(this.id())));
+  protected readonly files = computed(() => this.api.itemFileList().filter(f => f.item_id === this.item()?.id));
   protected readonly editing = signal(false);
+  protected readonly addFile = (file: File) => this.api.addItemFile(this.item()!, file);
 
   protected statusOf(item: Item) {
     if (item.done) return { label: 'Done', tone: 'good' };

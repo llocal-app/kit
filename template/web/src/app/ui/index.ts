@@ -3,10 +3,11 @@
 export { Dialog } from './dialog';
 export { Field, saving } from './field';
 export {
-  AgoPipe, ClockPipe, CountPipe, DayPipe, DurationPipe, MoneyPipe, MonthPipe, NumPipe, SignedPipe, TimePipe,
-  addDays, dayOf, monthStart, quote, said, toDate, today, weekStart,
+  AgoPipe, BytesPipe, ClockPipe, CountPipe, DayPipe, DurationPipe, MoneyPipe, MonthPipe, NumPipe, SignedPipe, TimePipe,
+  Sentence, addDays, dayOf, monthStart, quote, said, toDate, today, weekStart,
 } from './format';
 export { Icon, type IconName } from './icon';
 export { Avatar, Choices, Period, Search, Segmented, Stepper } from './controls';
 export { Empty, Problem, Skeleton } from './states';
 export { ToastOutlet, Toasts } from './toasts';
+export { FileButton, Thumb, Upload, type FileValue } from './upload';

@@ -2,7 +2,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient, httpResource } from '@angular/common/http';
 import { PLATFORM_ID, Service, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { Toasts, quote } from './ui';
+import { FileValue, Toasts, quote } from './ui';
 
 /** An item, as api.go writes it. */
 export interface Item {
@@ -12,12 +12,26 @@ export interface Item {
   /** A day, "2026-12-31", or "" for none. */
   due: string;
   done: boolean;
+  /** The name the server gave the item's photo, or "" for none: its address is api.itemPhoto(item). */
+  photo: string;
   by: string;
   created_at: string;
 }
 
 /** What a person types for an item. */
 export type ItemDraft = Pick<Item, 'title' | 'note' | 'due'>;
+
+/** A file someone added to an item, as api.go writes it. */
+export interface ItemFile {
+  id: number;
+  item_id: number;
+  /** The name the server gave it; name is the one it had on the person's device. */
+  file: string;
+  name: string;
+  size: number;
+  by: string;
+  created_at: string;
+}
 
 /** The person signed in, as llocal answers GET /_llocal/me. */
 export interface Me {
@@ -56,20 +70,24 @@ export class Api {
   /** The items once loaded, less those deleted a moment ago. value() is read only after hasValue(): it throws while the read has failed. */
   readonly itemList = computed(() => (this.items.hasValue() ? this.items.value().filter(i => !this.deleting().includes(`items/${i.id}`)) : []));
 
+  readonly itemFiles = httpResource<ItemFile[]>(() => (this.browser ? '/api/item-files' : undefined));
+  readonly itemFileList = computed(() => (this.itemFiles.hasValue() ? this.itemFiles.value().filter(f => !this.deleting().includes(`item-files/${f.id}`)) : []));
+
   constructor() {
-    if (this.browser) this.listen({ items: this.items });
+    if (this.browser) this.listen({ items: this.items, 'item-files': this.itemFiles });
   }
 
   async addItem(draft: ItemDraft) {
-    await firstValueFrom(this.http.post<Item>('/api/items', draft));
+    const item = await firstValueFrom(this.http.post<Item>('/api/items', draft));
     this.items.reload();
+    return item;
   }
 
   /** The change shows at once; the reload after it confirms it, or puts it back if it failed. */
   async updateItem(id: number, change: Partial<ItemDraft & Pick<Item, 'done'>>) {
     this.items.update(items => items?.map(i => (i.id === id ? { ...i, ...change } : i)));
     try {
-      await firstValueFrom(this.http.patch<Item>(`/api/items/${id}`, change));
+      return await firstValueFrom(this.http.patch<Item>(`/api/items/${id}`, change));
     } finally {
       this.items.reload();
     }
@@ -81,6 +99,37 @@ export class Api {
       // keepalive: a delete held back by its toast is sent as the page closes, and must arrive.
       await firstValueFrom(this.http.delete(`/api/items/${item.id}`, { keepalive: true }));
       this.items.reload();
+    });
+  }
+
+  /** Where an item's photo is, or "" when it has none. */
+  itemPhoto(item: Item) {
+    return item.photo ? `/api/items/${item.id}/photo/${item.photo}` : '';
+  }
+
+  /** Saves what a photo field holds once its item is saved: a photo picked is sent, a removed one deleted. */
+  async setItemPhoto(item: Item, photo: FileValue) {
+    if (photo instanceof File) await firstValueFrom(this.http.put(`/api/items/${item.id}/photo`, photo));
+    else if (!photo && item.photo) await firstValueFrom(this.http.delete(`/api/items/${item.id}/photo`));
+    else return;
+    this.items.reload();
+  }
+
+  /** Where a file is: a link to it downloads it. */
+  itemFileAddress(file: ItemFile) {
+    return `/api/item-files/${file.id}/${file.file}`;
+  }
+
+  async addItemFile(item: Item, file: File) {
+    await firstValueFrom(this.http.post(`/api/item-files?item=${item.id}&name=${encodeURIComponent(file.name)}`, file));
+    this.itemFiles.reload();
+  }
+
+  /** Deletes a file once its Undo toast goes; until then every screen leaves it out. */
+  removeItemFile(file: ItemFile) {
+    this.deleteLater(`item-files/${file.id}`, file.name, async () => {
+      await firstValueFrom(this.http.delete(`/api/item-files/${file.id}`, { keepalive: true }));
+      this.itemFiles.reload();
     });
   }
 
