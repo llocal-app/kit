@@ -114,6 +114,26 @@ Open http://localhost:8000. The starter is a page of notes: `main.go` has its tw
 Keep `LLOCAL-KIT-LICENSE`, which covers the code that came from the kit; the rest of the app
 is yours.
 
+### Or start from the template
+
+`template/` is a fuller start: an Angular front end prerendered when it is built, one Go
+server with every endpoint in `api.go`, live updates between open pages, and a design system
+(variables, building blocks and a few components, light and soft, for small work apps) with
+a sample list to replace. llocal's AI builds new apps on it. Its `DESIGN.md` says which
+building block to use for what, with the code, for people and AI agents alike; `AGENTS.md`
+is the rest of its conventions. It needs Node 22.22.3 or 24.15 and later as well as Go.
+
+```bash
+cp -r kit/template inventory && cd inventory
+go mod init inventory
+go get llocal.app/kit
+(cd web && npm ci)
+go run llocal.app/kit/cmd/llocal-dev
+```
+
+Keep its `LLOCAL-KIT-LICENSE` too. Its typeface, Figtree, is under the SIL Open Font License
+(`web/src/styles/fonts/OFL.txt`).
+
 `llocal-dev` is for your own computer only. It builds and starts the app as `llocal.json`
 says, sets `PORT`, `HOST`, `LLOCAL_URL`, `LLOCAL_DATA` and `LLOCAL_JWKS` (a key set of its
 own), and puts a stand-in for sign-in in front of it at http://localhost:8000 that signs

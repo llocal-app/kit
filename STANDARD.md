@@ -216,6 +216,12 @@ which page. The app never sees a password.
 - **The front end:** `GET /_llocal/me` answers
   `{"id", "email", "name", "groups", "company", "guest"}`. "Sign out" is a link to
   `/_llocal/logout`.
+- **llocal's account button:** on llocal, each page a signed-in person opens gets a small
+  button in its bottom-left corner that says who is signed in and signs them out. Keep that
+  corner clear of fixed controls. The app's owner can turn the button off in the app's
+  settings, which suits an app with its own Sign out; llocal turns it off for an app made
+  from the kit's template, whose own menu does the same. A page whose Content-Security-Policy
+  keeps same-origin scripts out goes without it.
 - `company` is the id of the company the app belongs to, or of the personal space it was
   made in. `guest` is true for anyone who isn't one of its people: at a company, someone
   from outside it; in a personal space, anyone but its owners. When anyone can sign up to

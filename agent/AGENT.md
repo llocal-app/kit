@@ -201,8 +201,9 @@ before is done, and `left` what is still left; tell the person.
    (`request_convert`; `offer` says what it is) or you try again. It is the same offer the
    app's page makes.
 
-`in review` means a person at llocal is checking a change llocal's agent made to a live app.
-Wait for it. A refusal that names one of llocal's limits (apps, guests, invitations, AI, the
+When `next` says llocal's agent finished a change, or that one waits as a preview, it is the
+person's to judge on the app's page: they accept or decline it, and on a live app try it as a
+preview before making it live. Tell them. A refusal that names one of llocal's limits (apps, guests, invitations, AI, the
 free allowance), a company's policy, or a suspension is final for now: tell the person what
 it says.
 
