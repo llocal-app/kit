@@ -3,7 +3,8 @@
 // is that person, so it listens on this computer only and is never a way to run an app for
 // real. In the app's folder, with its dependencies installed, it runs llocal.json's build,
 // migrate and start with the settings llocal gives (a key set of its own in LLOCAL_JWKS),
-// and serves the app at -addr with /_llocal/me answered.
+// and serves the app at -addr with /_llocal/me answered. A POST to a schedule's path goes as
+// llocal's schedule sends it: with the schedule's token, and no one signed in.
 //
 //	llocal-dev [-addr localhost:8000] [-data dir] [-email a@b.c] [-name "Dev Person"] [-groups a,b]
 package main
@@ -97,7 +98,12 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(to)
-		c, now := person, time.Now()
+		now := time.Now()
+		if p := r.In.URL.Path; r.In.Method == http.MethodPost && slices.ContainsFunc(rec.Schedules, func(s recipe.Schedule) bool { return s.Path == p }) {
+			r.Out.Header.Set(identity.ScheduleHeader, identity.SignSchedule("dev", key, identity.Schedule{Audience: host, Path: p, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
+			return
+		}
+		c := person
 		c.IssuedAt, c.Expires = now.Unix(), now.Add(time.Minute).Unix()
 		identity.Set(r.Out.Header, "dev", key, c)
 	}})

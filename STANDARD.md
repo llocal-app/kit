@@ -74,7 +74,8 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
    environment. Never commit a key.
 8. **No timers in the server.** Apps sleep when nobody uses them, so `setInterval`,
    node-cron, APScheduler and goroutine tickers stop. Scheduled work becomes a route plus a
-   `schedules` entry; llocal sends a `POST` to the route on its timetable.
+   `schedules` entry; llocal sends a `POST` to the route on its timetable, signed, and the
+   route refuses any other caller (`app.Scheduled` in a kit app).
 9. **Webhooks** (Stripe, Twilio, GitHub) get a route listed in `machine_paths`. The app
    still checks the sender's signature with its own secret.
 10. **Keep the app's API paths.** If the front end called `/api/orders`, the new server
@@ -119,7 +120,7 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
 | `build_settings` | public settings the front-end build bakes in. They must start with `VITE_`, `NEXT_PUBLIC_`, `PUBLIC_` or `REACT_APP_`. Anyone can read them in the browser. |
 | `secrets` | names of secrets the server reads from its environment. Never a public prefix, and never a name llocal sets itself (`PORT`, `HOST`, `TZ`, `PATH`, `HOME`, `TMPDIR` or one starting `LLOCAL_`). |
 | `services` | outside services still used, like `stripe`, `openai`, `quickbooks`, `twilio`. |
-| `schedules` | `{ "path", "cron" }`: llocal sends a `POST` to the path on a five-field cron timetable (numbers only) in the app's time zone. |
+| `schedules` | `{ "path", "cron" }`: llocal sends a `POST` to the path on a five-field cron timetable (numbers only) in the app's time zone, with no one signed in and a token that says it is llocal's call to that path. |
 | `machine_paths` | paths machines may call with an access key, like webhooks. A path also covers the paths below it. |
 
 Commands run with `/bin/sh -c` in the app's root folder. The full schema is
@@ -198,6 +199,10 @@ func listOrders(app *kit.App) http.HandlerFunc {
 - `kit.CurrentUser(r)` is the person signed in: `ID`, `Email`, `Name`, `Groups`, `Company`,
   `Guest`. It is nil on machine paths and scheduled calls, and on a page open to the public
   when the visitor is not signed in.
+- A schedule's route goes behind `app.Scheduled`, which answers 403 to everything but
+  llocal's own call to that path on the app's timetable, so nobody else can run it, even on
+  a page open to the public:
+  `app.With(app.Scheduled).Post("/api/tasks/send-reminders", sendReminders(app))`.
 - `kit.JSON(w, status, v)` writes JSON.
 - `app.URL` is the app's public address, for links in emails.
 
@@ -218,6 +223,11 @@ which page. The app never sees a password.
   - `X-LLocal-Groups`: comma-separated, each one percent-encoded.
   - `X-LLocal-Identity`: the same facts as a signed token (an EdDSA JWT, keys in
     `$LLOCAL_JWKS`), for apps that want to check it themselves.
+  - `X-LLocal-Schedule`: on llocal's scheduled calls only, which have no person, a signed
+    token (an EdDSA JWT whose header's `typ` is `llocal-schedule+jwt`, keys in
+    `$LLOCAL_JWKS`) with the app's host name in `aud`, the path called in `path`, and `exp`,
+    a minute on. A schedule's route checks its signature and these, and refuses a call
+    without it.
 - **The front end:** `GET /_llocal/me` answers
   `{"id", "email", "name", "groups", "company", "guest"}`. "Sign out" is a link to
   `/_llocal/logout`.
@@ -657,6 +667,7 @@ This app runs on llocal in its standard shape; keep it that way (llocal.app/agen
 - A request that only reads never writes to the database: record a person on their first
   visit only.
 - New secrets and build settings go in llocal.json by name, never in the code.
-- No timers in the server: scheduled work is a route plus a "schedules" entry.
+- No timers in the server: scheduled work is a route behind app.Scheduled plus a
+  "schedules" entry.
 - Before pushing, check it as llocal.app/agent.md says ("4. Check").
 ```

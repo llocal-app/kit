@@ -1,6 +1,7 @@
 // Package identity is the X-LLocal-Identity token the gateway adds to every request it
-// forwards to an app: a JWT signed with Ed25519 (alg EdDSA), checked against the public
-// keys the runner hands the app in LLOCAL_JWKS.
+// forwards to an app for a signed-in person, and the X-LLocal-Schedule token it adds to
+// each call it makes on the app's timetable: JWTs signed with Ed25519 (alg EdDSA), each of
+// its own type, checked against the public keys the runner hands the app in LLOCAL_JWKS.
 package identity
 
 import (
@@ -17,7 +18,16 @@ import (
 	"time"
 )
 
-const Header = "X-LLocal-Identity"
+const (
+	Header         = "X-LLocal-Identity"
+	ScheduleHeader = "X-LLocal-Schedule"
+)
+
+// The tokens' types, in their headers' typ, so neither passes for the other.
+const (
+	identityType = "JWT"
+	scheduleType = "llocal-schedule+jwt"
+)
 
 type Claims struct {
 	Subject  string   `json:"sub"`
@@ -29,6 +39,16 @@ type Claims struct {
 	Groups   []string `json:"groups"`
 	Company  string   `json:"company"`
 	Guest    bool     `json:"guest"`
+}
+
+// Schedule is a call llocal makes on an app's timetable: to the app at Audience, its host
+// name, and Path, the schedule's. It has no sub, so no identity check, even one that
+// ignores typ, takes it for a person.
+type Schedule struct {
+	Audience string `json:"aud"`
+	Path     string `json:"path"`
+	IssuedAt int64  `json:"iat"`
+	Expires  int64  `json:"exp"`
 }
 
 // Keys are Ed25519 public keys by key id.
@@ -98,8 +118,16 @@ func Set(h http.Header, kid string, key ed25519.PrivateKey, c Claims) {
 }
 
 func Sign(kid string, key ed25519.PrivateKey, c Claims) string {
-	h, _ := json.Marshal(header{Alg: "EdDSA", Kid: kid, Typ: "JWT"})
-	p, _ := json.Marshal(c)
+	return sign(kid, key, identityType, c)
+}
+
+func SignSchedule(kid string, key ed25519.PrivateKey, s Schedule) string {
+	return sign(kid, key, scheduleType, s)
+}
+
+func sign(kid string, key ed25519.PrivateKey, typ string, payload any) string {
+	h, _ := json.Marshal(header{Alg: "EdDSA", Kid: kid, Typ: typ})
+	p, _ := json.Marshal(payload)
 	signed := b64.EncodeToString(h) + "." + b64.EncodeToString(p)
 	return signed + "." + b64.EncodeToString(ed25519.Sign(key, []byte(signed)))
 }
@@ -108,26 +136,7 @@ func Sign(kid string, key ed25519.PrivateKey, c Claims) string {
 // and that it has not expired.
 func Verify(keys Keys, token, audience string, now time.Time) (Claims, error) {
 	var c Claims
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return c, errors.New("malformed token")
-	}
-	var h header
-	if err := decode(parts[0], &h); err != nil {
-		return c, err
-	}
-	if h.Alg != "EdDSA" {
-		return c, fmt.Errorf("alg %q is not EdDSA", h.Alg)
-	}
-	key, ok := keys[h.Kid]
-	if !ok {
-		return c, fmt.Errorf("unknown key %q", h.Kid)
-	}
-	sig, err := b64.DecodeString(parts[2])
-	if err != nil || !ed25519.Verify(key, []byte(parts[0]+"."+parts[1]), sig) {
-		return c, errors.New("bad signature")
-	}
-	if err := decode(parts[1], &c); err != nil {
+	if err := verify(keys, token, identityType, &c); err != nil {
 		return c, err
 	}
 	switch {
@@ -139,6 +148,55 @@ func Verify(keys Keys, token, audience string, now time.Time) (Claims, error) {
 		return c, errors.New("token has no subject")
 	}
 	return c, nil
+}
+
+// VerifySchedule checks a scheduled call's token: its signature, that it was made for
+// audience (the app's host name) and path, and that it has not expired.
+func VerifySchedule(keys Keys, token, audience, path string, now time.Time) error {
+	var s Schedule
+	if err := verify(keys, token, scheduleType, &s); err != nil {
+		return err
+	}
+	switch {
+	case s.Audience != audience:
+		return fmt.Errorf("token is for %q, not %q", s.Audience, audience)
+	case s.Path != path:
+		return fmt.Errorf("token is for %s, not %s", s.Path, path)
+	case now.Unix() >= s.Expires:
+		return errors.New("token expired")
+	}
+	return nil
+}
+
+// verify checks that token is of type typ and signed by one of keys, and reads its payload
+// into v.
+func verify(keys Keys, token, typ string, v any) error {
+	parts := strings.Split(token, ".")
+	switch {
+	case token == "":
+		return errors.New("no token")
+	case len(parts) != 3:
+		return errors.New("malformed token")
+	}
+	var h header
+	if err := decode(parts[0], &h); err != nil {
+		return err
+	}
+	switch {
+	case h.Alg != "EdDSA":
+		return fmt.Errorf("alg %q is not EdDSA", h.Alg)
+	case h.Typ != typ:
+		return fmt.Errorf("token is a %q, not a %q", h.Typ, typ)
+	}
+	key, ok := keys[h.Kid]
+	if !ok {
+		return fmt.Errorf("unknown key %q", h.Kid)
+	}
+	sig, err := b64.DecodeString(parts[2])
+	if err != nil || !ed25519.Verify(key, []byte(parts[0]+"."+parts[1]), sig) {
+		return errors.New("bad signature")
+	}
+	return decode(parts[1], v)
 }
 
 func decode(part string, v any) error {

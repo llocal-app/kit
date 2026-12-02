@@ -115,7 +115,8 @@ static site, or an app already on one SQLite file, needs only `llocal.json`; an 
 pages talk straight to Supabase or Firebase gets a Go server on the kit with a route for each
 thing the front end does; an app with its own server on Postgres or MySQL moves its data to
 SQLite, and its server is ported to Go on the kit when it is small, ordinary create, read,
-update and delete, or kept (`"shape": "kept"`) otherwise. Remove the app's own login.
+update and delete, or kept (`"shape": "kept"`) otherwise. Remove the app's own login. A timer
+becomes a route llocal calls on a timetable, behind `app.Scheduled` so nobody else can.
 
 Turn each rule the old database enforced (row-level security, Firebase rules) and each the
 old server checked into a check in the server, and list them in plain words for the person

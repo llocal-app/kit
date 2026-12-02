@@ -45,6 +45,49 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+// A schedule's token opens only its app's path, for a minute, and neither kind of token passes
+// for the other.
+func TestVerifySchedule(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	_, other, _ := ed25519.GenerateKey(nil)
+	keys := Keys{"k1": pub}
+	now := time.Unix(1_800_000_000, 0)
+	nightly := Schedule{Audience: "inventory.acme.llocal.app", Path: "/api/tasks/nightly", IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}
+	good := SignSchedule("k1", key, nightly)
+	if err := VerifySchedule(keys, good, "inventory.acme.llocal.app", "/api/tasks/nightly", now); err != nil {
+		t.Fatalf("valid token: %v", err)
+	}
+
+	person := Sign("k1", key, Claims{Subject: "u_1", Audience: "inventory.acme.llocal.app", Expires: now.Add(time.Minute).Unix()})
+	for name, tc := range map[string]struct {
+		token, aud, path string
+		at               time.Time
+		want             string
+	}{
+		"other app":    {good, "payroll.acme.llocal.app", "/api/tasks/nightly", now, "is for"},
+		"other path":   {good, "inventory.acme.llocal.app", "/api/tasks/weekly", now, "is for /api/tasks/nightly"},
+		"expired":      {good, "inventory.acme.llocal.app", "/api/tasks/nightly", now.Add(time.Minute), "expired"},
+		"wrong signer": {SignSchedule("k1", other, nightly), "inventory.acme.llocal.app", "/api/tasks/nightly", now, "bad signature"},
+		"a person's":   {person, "inventory.acme.llocal.app", "/api/tasks/nightly", now, "not a"},
+		"none":         {"", "inventory.acme.llocal.app", "/api/tasks/nightly", now, "no token"},
+	} {
+		if err := VerifySchedule(keys, tc.token, tc.aud, tc.path, tc.at); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+
+	if _, err := Verify(keys, good, "inventory.acme.llocal.app", now); err == nil || !strings.Contains(err.Error(), "not a") {
+		t.Errorf("a schedule's token passed for a person: %v", err)
+	}
+	// Signed as a person's type, it still names nobody.
+	parts := strings.Split(good, ".")
+	asJWT := b64.EncodeToString([]byte(`{"alg":"EdDSA","kid":"k1","typ":"JWT"}`)) + "." + parts[1]
+	asJWT += "." + b64.EncodeToString(ed25519.Sign(key, []byte(asJWT)))
+	if _, err := Verify(keys, asJWT, "inventory.acme.llocal.app", now); err == nil || !strings.Contains(err.Error(), "no subject") {
+		t.Errorf("a schedule's claims passed for a person: %v", err)
+	}
+}
+
 func TestSet(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(nil)
 	h := http.Header{}

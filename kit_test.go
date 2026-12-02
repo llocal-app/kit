@@ -100,6 +100,55 @@ func TestApp(t *testing.T) {
 	}
 }
 
+// A schedule's route answers only llocal's call to it, and a schedule's token is no person.
+func TestScheduled(t *testing.T) {
+	t.Chdir(t.TempDir())
+	os.WriteFile("llocal.json", []byte(`{"shape": "standard", "base": "go", "start": "./server", "port": 8080}`), 0o644)
+	pub, key, _ := ed25519.GenerateKey(nil)
+	t.Setenv("PORT", "8080")
+	t.Setenv("LLOCAL_URL", "https://notes.acme.llocal.app")
+	t.Setenv("LLOCAL_JWKS", string(identity.Keys{"k": pub}.JWKS()))
+	t.Setenv("LLOCAL_DATA", t.TempDir())
+	a, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.With(a.Scheduled).Post("/api/tasks/nightly", func(w http.ResponseWriter, r *http.Request) {
+		JSON(w, http.StatusOK, CurrentUser(r))
+	})
+	a.Get("/api/me", func(w http.ResponseWriter, r *http.Request) { JSON(w, http.StatusOK, CurrentUser(r)) })
+	a.mount()
+
+	now := time.Now()
+	schedule := func(aud, path string) string {
+		return identity.SignSchedule("k", key, identity.Schedule{Audience: aud, Path: path, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()})
+	}
+	person := identity.Sign("k", key, identity.Claims{Subject: "u_1", Audience: "notes.acme.llocal.app", Expires: now.Add(time.Minute).Unix()})
+	for _, tc := range []struct {
+		method, path, header, token string
+		status                      int
+		body                        string
+	}{
+		{"POST", "/api/tasks/nightly", identity.ScheduleHeader, schedule("notes.acme.llocal.app", "/api/tasks/nightly"), 200, "null"},
+		{"POST", "/api/tasks/nightly", "", "", 403, "only llocal's schedule calls this: no token"},
+		{"POST", "/api/tasks/nightly", identity.ScheduleHeader, schedule("payroll.acme.llocal.app", "/api/tasks/nightly"), 403, "token is for"},
+		{"POST", "/api/tasks/nightly", identity.ScheduleHeader, schedule("notes.acme.llocal.app", "/api/tasks/weekly"), 403, "token is for"},
+		{"POST", "/api/tasks/nightly", identity.ScheduleHeader, person, 403, "not a"},
+		{"POST", "/api/tasks/nightly", identity.Header, person, 403, "no token"},
+		{"GET", "/api/me", identity.Header, schedule("notes.acme.llocal.app", "/api/me"), 401, "identity: token is a"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.header != "" {
+			req.Header.Set(tc.header, tc.token)
+		}
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, req)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.body) {
+			t.Errorf("%s %s with %s: %d %q, want %d with %q", tc.method, tc.path, tc.header, w.Code, w.Body, tc.status, tc.body)
+		}
+	}
+}
+
 func TestOpenNeedsSettings(t *testing.T) {
 	t.Chdir(t.TempDir())
 	os.WriteFile("llocal.json", []byte(`{"shape": "standard", "base": "go", "start": "./server", "port": 8080}`), 0o644)

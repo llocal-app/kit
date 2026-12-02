@@ -20,7 +20,9 @@ the routes in `app.routes.ts`.
 - `api.go`: every endpoint (`app.Get`, `app.Post`, `app.Put`, `app.Patch`, `app.Delete`), and
   the only file that registers one, under `/api/`. The person is `kit.CurrentUser(r)` (`ID`,
   `Email`, `Name`, `Groups`): key data on `ID`, never the email. It is nil with no one signed
-  in, so every write but a schedule's route is on `writes`, which answers 401 with a sentence.
+  in, so every write is on `writes`, which answers 401 with a sentence; a schedule's route,
+  which nobody signed in calls, is on `app.With(app.Scheduled)` instead, which lets only
+  llocal's timetable call it.
   Answer 400 with a sentence a person can read (the screen shows it as it is), 403 when the
   person may not, 404 when a record isn't there, and `http.Error(w, err.Error(), 500)` only
   when something failed. After a write, `live.publish("<kinds>", ..)` names every kind it
@@ -122,7 +124,8 @@ DESIGN.md has the rest, with the code for each pattern. Its rules:
 - A secret in the code: name it under `secrets` in `llocal.json` and read it from the
   environment.
 - A timer or background job in the server: llocal puts the app to sleep when nobody uses
-  it. Scheduled work is a route plus a `schedules` entry in `llocal.json`.
+  it. Scheduled work is a route on `app.With(app.Scheduled)` plus a `schedules` entry in
+  `llocal.json`.
 - A write in a request that only reads.
 - A new dependency in `web/package.json` or the server, unless the app can't do without it.
 

@@ -217,6 +217,21 @@ func (a *App) identify(next http.Handler) http.Handler {
 	})
 }
 
+// Scheduled lets through only llocal's own calls on the app's timetable (llocal.json's
+// schedules), each signed for this app and the path it calls, and answers anything else 403,
+// so a schedule's route is safe on a page open to anyone:
+//
+//	app.With(app.Scheduled).Post("/api/tasks/nightly", nightly(app))
+func (a *App) Scheduled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := identity.VerifySchedule(a.keys, r.Header.Get(identity.ScheduleHeader), a.audience, r.URL.Path, time.Now()); err != nil {
+			http.Error(w, "only llocal's schedule calls this: "+err.Error(), http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // noRoute is the 404 where the app has no route, which says so, so llocal's checker can
 // tell it from a route's own 404 for a record that isn't there.
 func noRoute(w http.ResponseWriter, r *http.Request) {
