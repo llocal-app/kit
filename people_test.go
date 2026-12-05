@@ -162,6 +162,64 @@ func TestRolesAndPeople(t *testing.T) {
 	}
 }
 
+// A connection the pool opens later writes nothing to the file: while a write is in hand it
+// would wait for the lock and fail, and a request that only reads would be seen to write.
+func TestOpeningAConnectionWritesNothing(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	first, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	version := func() (v int64) {
+		if err := first.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	var mode int64
+	if err := first.QueryRowContext(t.Context(), "PRAGMA auto_vacuum").Scan(&mode); err != nil || mode != 2 {
+		t.Fatalf("a new file's auto_vacuum = %d, want 2 (%v)", mode, err)
+	}
+	tx, err := first.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	second, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatalf("a connection opened during a write: %v", err)
+	}
+	defer second.Close()
+	if err := second.PingContext(t.Context()); err != nil || time.Since(began) > time.Second {
+		t.Fatalf("a connection opened during a write took %s (%v)", time.Since(began), err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	before := version()
+	for range 4 {
+		c, err := db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if err := c.PingContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := version(); after != before {
+		t.Errorf("opening connections changed the file: data_version %d, then %d", before, after)
+	}
+}
+
 // A new file is made with the settings the kit promises, on every connection.
 func TestDatabaseSettings(t *testing.T) {
 	a, _ := newApp(t, `{"shape": "standard", "base": "go", "start": "./server", "port": 8080}`, nil)

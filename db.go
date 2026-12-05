@@ -21,16 +21,13 @@ import (
 // busyTimeout is how long a write waits for its turn before it fails.
 var busyTimeout = 5 * time.Second
 
-// pragmas are every connection's settings. auto_vacuum comes first: it takes only in a file
-// with no tables yet, and then lets the file give back the pages its deletes free
-// (PRAGMA incremental_vacuum); in an older file it changes nothing.
+// pragmas are every connection's settings. None of them writes to a file that has them.
 var pragmas = []string{
-	"auto_vacuum(INCREMENTAL)",
+	fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()),
 	"journal_mode(WAL)",
 	"synchronous(NORMAL)",
 	"journal_size_limit(67108864)",
 	"foreign_keys(1)",
-	fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()),
 	"secure_delete(FAST)",
 	"cache_size(-8000)",
 }
@@ -38,7 +35,24 @@ var pragmas = []string{
 // maxConns is the most connections the database has open at once: one writes, the rest read.
 const maxConns = 6
 
+// newFile makes a database that isn't there yet give back the pages its deletes free (PRAGMA
+// incremental_vacuum). That setting takes only before a file's first table and is a write, so
+// it is made once here and is no connection's setting: there it took the write lock each time
+// the pool opened a connection.
+func newFile(path string) error {
+	if s, err := os.Stat(path); err == nil && s.Size() > 0 {
+		return nil
+	}
+	q := url.Values{"_pragma": {"auto_vacuum(INCREMENTAL)", "journal_mode(WAL)"}}
+	db := sql.OpenDB(connector{path + "?" + q.Encode(), make(writer, 1)})
+	defer db.Close()
+	return db.Ping()
+}
+
 func openDB(path string) (*sql.DB, error) {
+	if err := newFile(path); err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
 	q := url.Values{"_pragma": pragmas}
 	// Write transactions take the lock at BEGIN, so concurrent writers wait out busy_timeout
 	// instead of failing with SQLITE_BUSY when a read lock can't be upgraded.
