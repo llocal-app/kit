@@ -4,7 +4,8 @@ How the figures in the README were taken, and all of them. They are from one tri
 parts on 2026-11-25, of one open-source project:
 [fastapi/full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template)
 at commit 77e550a (MIT licence; not affiliated with llocal). Nothing here is claimed for any
-other project.
+other project. The last section stands apart from that trial: the kit's own notes starter,
+measured on 2026-12-05, when the kit got its door for AI agents.
 
 ## What was compared
 
@@ -275,3 +276,75 @@ apart from them.
   under gVisor it read the app's resident memory, which there counts each 2 MB a page fault
   sets aside, so it was far above what the app's own container held. Later checkers measure
   what the app's sandbox frees when it stops.
+
+## The door for AI agents: the kit's own, or the official SDK's
+
+Since v0.2.0 an app on the kit answers people's AI agents as well as their browsers: its
+tools, served as MCP at `/_mcp` (STANDARD.md, "Tools for AI agents"). The protocol could
+have come from the official Go SDK (`github.com/modelcontextprotocol/go-sdk`) or been written
+in the kit: about 120 lines for the calls a door needs (`initialize`, `server/discover`,
+`tools/list` and `tools/call` over Streamable HTTP, each request answered by itself). Both
+were built and measured on 2026-12-05, and the kit kept the smaller, its own.
+
+### What was compared
+
+The kit's notes starter (`starter/`), three ways:
+
+- **Before:** on kit v0.1.9, which has no door; its starter is two routes.
+- **By hand:** on the kit as v0.2.0 has it; its starter is the two routes and a tool for
+  each.
+- **With the SDK:** on the same kit with only the protocol replaced by the SDK's, v1.8.0: an
+  `mcp.Server` with each of the app's tools added (`Server.AddTool`), served by
+  `mcp.NewStreamableHTTPHandler` in its stateless mode with JSON responses, and made at the
+  first call to the door. What a tool is, its arguments' schema and its call to the app's
+  route are the kit's in both. The SDK brings seven modules the kit doesn't otherwise link
+  (`google/jsonschema-go`, `segmentio/encoding` and `asm`, `yosida95/uritemplate`,
+  `golang.org/x/oauth2`, `x/sync` and `x/time`) and needs Go 1.25, where the kit asks for
+  1.24.
+
+### How
+
+As "Conditions" and "One run" above, where they apply. Each was built as a module of its own
+naming Go 1.25, with the starter's own `go build -o server .`, in a copy of llocal's `go`
+base image (Go 1.27.4), its modules vendored so the build downloaded nothing. Each ran the
+way llocal runs an app: one CPU, pinned, 512 MB of memory and 512 MB of swap, a read-only
+root, a 64 MB `/tmp`, an init, no capabilities, its data in `/data`, llocal's environment,
+and no network. Three runs of each, each from nothing (a fresh container, an empty
+database), on the same Mac, now under Docker Desktop 4.100.1 (engine 29.9.3, cgroup v2,
+plain runc), with one other container running in the same VM throughout.
+
+Memory is the sum, over every process in the container, of RSS and of PSS. It was read
+three times in a run, each time after 30 seconds with no requests:
+
+1. after the start, which one request to `/healthz` saw;
+2. after a person's browser added a note and listed the notes (`POST` and `GET /api/notes`,
+   with the signed identity header);
+3. after a person's agent used the door: `initialize` and `tools/list` as a client that
+   opens with `initialize` sends them, then `tools/list` and a call of each tool as protocol
+   2026-07-28 sends them. Requests came from curl inside the container.
+
+Each figure is the median of the three runs, with the lowest and highest in brackets.
+
+| measure | before (v0.1.9) | by hand | with the SDK |
+|---|---|---|---|
+| the server, as built | 16.44 MB | 16.52 MB | 19.21 MB |
+| at rest after the start: RSS | 15.6 MB (15.5-15.6) | 15.7 MB (15.7-15.8) | 17.2 MB (17.0-17.2) |
+| at rest after the start: PSS | 14.7 MB (14.7-14.7) | 14.8 MB (14.8-14.9) | 16.3 MB (16.2-16.3) |
+| at rest after the browser's requests: RSS | 15.9 MB (15.8-15.9) | 16.1 MB (16.0-16.1) | 17.4 MB (17.3-17.4) |
+| at rest after the browser's requests: PSS | 15.0 MB (14.9-15.0) | 15.2 MB (15.1-15.2) | 16.5 MB (16.5-16.5) |
+| at rest after the agent's calls: RSS | no door | 16.1 MB (16.1-16.2) | 19.9 MB (19.8-20.0) |
+| at rest after the agent's calls: PSS | no door | 15.2 MB (15.1-15.2) | 19.0 MB (18.9-19.1) |
+
+- **By hand**, the door and everything with it (tools, their schemas, the call to a route)
+  added 83 kB to the server (17,241,378 bytes to 17,326,471, half a percent) and 0.1 MB to
+  its memory at rest. An agent using it left no more behind than a browser does.
+- **With the SDK**, the server grew by 2.76 MB (to 20,139,007 bytes, 17%) and held 1.5 MB
+  more at rest before anything had called the door, and 3.8 MB more than the kit's own once
+  an agent had.
+- The SDK's door does far more than a door needs: every method of the protocol, both ends
+  of it, sessions and streams, kept up by its maintainers. The kit's answers four methods,
+  each request alone. llocal tests it against the SDK's own client, as a client of
+  2026-07-28 and as one that opens with `initialize`, so it keeps speaking what AI tools
+  speak.
+- These are the starter's figures on an Intel Mac under Docker, not llocal's servers'
+  ("Conditions").

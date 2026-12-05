@@ -64,6 +64,11 @@
       "type": "array",
       "items": { "type": "string", "pattern": "^/." },
       "description": "Paths the app is built to open to anyone, with no sign-in, like /help or /hooks/slack. A suggestion: the app's owner is asked once at Go live and opens them with one click."
+    },
+    "mcp": {
+      "type": "string",
+      "pattern": "^/.",
+      "description": "A kept app's own MCP path, like /mcp, where it answers people's AI agents. llocal lets in only the calls it sends for them. A standard app's is /_mcp, from the kit."
     }
   }
 }

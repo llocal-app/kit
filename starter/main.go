@@ -17,6 +17,15 @@ func main() {
 	app := kit.New()
 	app.Get("/api/notes", listNotes(app))
 	app.Post("/api/notes", addNote(app))
+	// What a person can do here, their AI agent can do through a tool: each is one of the
+	// routes above, called as that person.
+	app.Tool("GET /api/notes", kit.Tool{Name: "list_notes", Title: "List notes",
+		Description: "Every note, newest first: its id, its words (body) and who wrote it (by)."})
+	app.Tool("POST /api/notes", kit.Tool{Name: "add_note", Title: "Add a note",
+		Description: "Adds a note, signed with the name of the person the agent works for. Answers the note.",
+		Input: struct {
+			Body string `json:"body" jsonschema:"the note's words"`
+		}{}})
 	app.Run()
 }
 

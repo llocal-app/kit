@@ -17,12 +17,17 @@ func TestParse(t *testing.T) {
 		`{"shape": "static", "base": "node", "install": "npm ci", "build": "npm run build", "static": "dist", "build_settings": ["VITE_API"]}`,
 		`{"shape": "kept", "base": "python", "install": "pip install -r requirements.txt", "start": "gunicorn -b 0.0.0.0:$PORT app:app", "port": 8000,
 		  "persistent": ["uploads"], "secrets": ["STRIPE_KEY"], "services": ["stripe"],
-		  "schedules": [{"path": "/tasks/nightly", "cron": "0 6 * * *"}], "machine_paths": ["/webhooks/stripe"],
+		  "schedules": [{"path": "/tasks/nightly", "cron": "0 6 * * *"}], "machine_paths": ["/webhooks/stripe"], "mcp": "/mcp",
 		  "public_paths": ["/help", "/hooks/slack"]}`,
 		`{"shape": "static", "base": "static", "static": ".", "public_paths": ["/menu"]}`,
 	} {
-		if _, err := Parse([]byte(ok)); err != nil {
+		r, err := Parse([]byte(ok))
+		if err != nil {
 			t.Errorf("%s: %v", ok, err)
+			continue
+		}
+		if want := map[string]string{"standard": Door, "static": "", "kept": "/mcp"}[r.Shape]; r.DoorPath() != want {
+			t.Errorf("%s: its door is %q, want %q", ok, r.DoorPath(), want)
 		}
 	}
 	for want, bad := range map[string]string{
@@ -43,6 +48,8 @@ func TestParse(t *testing.T) {
 		"a page under the app": `{"shape": "static", "base": "static", "static": ".", "public_paths": ["/"]}`,
 		"llocal's own":         `{"shape": "static", "base": "static", "static": ".", "public_paths": ["/_LLocal/report"]}`,
 		"under the app":        `{"shape": "static", "base": "static", "static": ".", "public_paths": ["/*"]}`,
+		"door for AI agents":   `{"shape": "standard", "base": "go", "start": "./server", "port": 1, "public_paths": ["/_MCP/"]}`,
+		"agents, /api/mcp":     `{"shape": "kept", "base": "node", "start": "x", "port": 1, "mcp": "/api/mcp", "public_paths": ["/api/*"]}`,
 		"unknown field":        `{"shape": "static", "base": "static", "static": ".", "image": "ubuntu"}`,
 		"more than one":        `{"shape": "static", "base": "static", "static": "."} {}`,
 	} {

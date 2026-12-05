@@ -10,8 +10,8 @@ out of its design system: read DESIGN.md before you make or change a screen.
 The template's sample is a list of items, with a photo and files. A new app deletes it all:
 `web/src/app/items.ts`, `item.ts` and `item-dialog.ts`; in `api.ts`, `Item`, `ItemDraft`,
 `ItemFile` and every member of `Api` named for items (`items`, `itemFiles`, `addItem`..); the
-item routes and handlers in `api.go`; and `db/migrations/001_items.sql`, in place of which it
-writes its own `001`. Nothing in `web/src/app/ui/` or `web/src/styles/` uses the sample: keep them all, with
+item routes, handlers and tools in `api.go`; and `db/migrations/001_items.sql`, in place of
+which it writes its own `001`. Nothing in `web/src/app/ui/` or `web/src/styles/` uses the sample: keep them all, with
 `ui/gallery.ts`. Then it sets `appName` and `nav` in `app.ts`, `<title>` in `index.html`, and
 the routes in `app.routes.ts`.
 
@@ -19,7 +19,8 @@ the routes in `app.routes.ts`.
 
 - `api.go`: every endpoint (`app.Get`, `app.Post`, `app.Put`, `app.Patch`, `app.Delete`), and
   the only file that registers one, under `/api/`. The person is `kit.CurrentUser(r)` (`ID`,
-  `Email`, `Name`, `Groups`): key data on `ID`, never the email. It is nil with no one signed
+  `Email`, `Name`, `Groups`, `Owner`: the app's owner or a co-owner on llocal): key data on
+  `ID`, never the email. It is nil with no one signed
   in, so every write is on `writes`, which answers 401 with a sentence; a schedule's route,
   which nobody signed in calls, is on `app.With(app.Scheduled)` instead, which lets only
   llocal's timetable call it.
@@ -27,6 +28,21 @@ the routes in `app.routes.ts`.
   person may not, 404 when a record isn't there, and `http.Error(w, err.Error(), 500)` only
   when something failed. After a write, `live.publish("<kinds>", ..)` names every kind it
   changed; every open page reads them again. `live.go` and `main.go`: leave them as they are.
+- `tools`, in `api.go`: what a person can do in the app, their AI agent can do through a
+  tool. Every route that takes and answers JSON gets one, beside the sample's:
+  `app.Tool("PATCH /api/items/{id}", kit.Tool{Name, Title, Description, Input})`. A tool is
+  its route, called as the person the agent works for, so it needs no checks of its own: what
+  the route checks, answers and refuses is what the tool does. Its arguments are `Input`'s
+  fields, by their `json` names, each with a `jsonschema:".."` tag that says what it is: the
+  path's `{id}` is one of them (the sample's `byID`), the rest are the query of a `GET` or a
+  `DELETE` and the JSON body of anything else. Name it `<verb>_<thing>`: `list_items`,
+  `add_item`, `change_item`, `delete_item`. Its `Description` is for a model that has never
+  seen the app: what it does, what it answers, and which tool gives the ids it takes. A tool
+  on a `GET` reads: an agent may run it without asking, so it never writes (the kit refuses
+  a write to the database made with `r.Context()`). Its answer may be 32 KB at most, so every list takes a `?q=` or another argument
+  that narrows it, as `listItems` does, which a screen leaves out. No tool for a route that
+  sends or takes a file, or for `/api/events`; and never one for something the screens can't
+  do.
 - `db/migrations/`: each change to the tables is a new numbered file
   (`002_add_due_date.sql`). Never edit one that exists: the app's database has run it and
   keeps its data. A column a migration adds to a table that has rows needs a default.

@@ -52,7 +52,13 @@ type Recipe struct {
 	Schedules     []Schedule `json:"schedules,omitempty"`
 	MachinePaths  []string   `json:"machine_paths,omitempty"`
 	PublicPaths   []string   `json:"public_paths,omitempty"`
+	// MCP is the path of a kept app's own door (DoorPath).
+	MCP string `json:"mcp,omitempty"`
 }
+
+// Door is where a standard app answers people's AI agents: the kit serves its tools there,
+// as MCP.
+const Door = "/_mcp"
 
 type Schedule struct {
 	Path string `json:"path"`
@@ -113,6 +119,10 @@ func (r *Recipe) validate() error {
 		return fmt.Errorf("static %q must be a folder inside the app, like dist", r.Static)
 	case r.Shape == "standard" && r.Static == ".":
 		return fmt.Errorf("a standard app's static folder cannot be the app's root, which would serve its code and settings: build the front end into a folder like dist")
+	case r.MCP != "" && r.Shape != "kept":
+		return fmt.Errorf("mcp names a kept app's own MCP path: remove it (a standard app's tools are at %s, from the kit, and a static app has none)", Door)
+	case r.MCP != "" && (!strings.HasPrefix(r.MCP, "/") || r.MCP == "/" || strings.HasPrefix(r.MCP, "/_llocal")):
+		return fmt.Errorf("mcp %q must be the path the app's MCP server answers at, like /mcp", r.MCP)
 	}
 	for _, p := range r.Persistent {
 		if p == "." || !fs.ValidPath(p) {
@@ -145,16 +155,23 @@ func (r *Recipe) validate() error {
 			return fmt.Errorf("machine path %q must start with /", p)
 		}
 	}
+	door := strings.ToLower(r.DoorPath())
 	for _, p := range r.PublicPaths {
+		lp := strings.TrimRight(strings.ToLower(p), "/*")
 		switch {
 		case !strings.HasPrefix(p, "/") || strings.Trim(p, "/*") == "":
 			return fmt.Errorf("public path %q must be a page under the app, like /help", p)
 		case strings.EqualFold(p, "/_llocal") || strings.HasPrefix(strings.ToLower(p), "/_llocal/"):
 			return fmt.Errorf("public path %q is llocal's own", p)
+		case door != "" && (under(lp, door) || under(door, lp)):
+			return fmt.Errorf("public path %q would open the app's door for AI agents, %s, which only llocal's calls for a person's agent reach", p, r.DoorPath())
 		}
 	}
 	return nil
 }
+
+// under: p is d or a path below it.
+func under(p, d string) bool { return p == d || strings.HasPrefix(p, d+"/") }
 
 // HealthPath is the path that answers below 500 once the app is up.
 func (r *Recipe) HealthPath() string {
@@ -162,6 +179,16 @@ func (r *Recipe) HealthPath() string {
 		return "/healthz"
 	}
 	return "/"
+}
+
+// DoorPath is the path the app answers people's AI agents at, as MCP: the kit's for a
+// standard app, the one a kept app names, or "" for an app with none. It opens only to calls
+// llocal sends for a person's agent.
+func (r *Recipe) DoorPath() string {
+	if r.Shape == "standard" {
+		return Door
+	}
+	return r.MCP
 }
 
 // PublicPrefix is the public prefix a setting's name starts with, like VITE_, which puts its

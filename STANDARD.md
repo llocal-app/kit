@@ -82,12 +82,17 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
    listed in `public_paths`. Nobody is signed in there, so they never show one person's data.
 10. **Keep the app's API paths.** If the front end called `/api/orders`, the new server
     answers `/api/orders`, so the front end changes as little as possible. Server routes
-    live under `/api/`. `/_llocal/` and `/healthz` are taken.
+    live under `/api/`. `/_llocal/`, `/_mcp` and `/healthz` are taken.
 11. **A request that only reads never writes.** Showing a page, a list or the person's own
     profile changes nothing in the database. SQLite has one writer, so a write on every
     request, like saving the person's row each time they call, makes every request wait in
     line for it. Record a person once, on their first visit ("People and their old
     accounts").
+12. **What a person can do in the app, their AI agent can do through a tool.** Each route
+    that takes and answers JSON is also given to agents as a tool: a name, a description a
+    model reads, and the arguments it takes. A tool is its route, called as the person the
+    agent works for, so it does what that person may do and no more. A tool that reads is a
+    `GET` and never writes. See "Tools for AI agents".
 
 ## llocal.json
 
@@ -125,7 +130,8 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
 | `services` | outside services still used, like `stripe`, `openai`, `quickbooks`, `twilio`. |
 | `schedules` | `{ "path", "cron" }`: llocal sends a `POST` to the path on a five-field cron timetable (numbers only) in the app's time zone, with no one signed in and a token that says it is llocal's call to that path. |
 | `machine_paths` | paths machines may call with an access key, like webhooks. A path also covers the paths below it. |
-| `public_paths` | paths the app is built to open to anyone, with no sign-in, like `/help` or `/hooks/slack`. A path also covers the paths below it. A suggestion, never a grant: llocal shows them to the app's owner once at Go live, and they open only once the owner confirms. Not `/` (that is the owner's choice of who gets in) and nothing under `/_llocal/`. |
+| `public_paths` | paths the app is built to open to anyone, with no sign-in, like `/help` or `/hooks/slack`. A path also covers the paths below it. A suggestion, never a grant: llocal shows them to the app's owner once at Go live, and they open only once the owner confirms. Not `/` (that is the owner's choice of who gets in), nothing under `/_llocal/`, and not the app's door for AI agents (`/_mcp`, or `mcp`). |
+| `mcp` | a kept app's own MCP path, like `/mcp`, where it answers people's AI agents ("Tools for AI agents"). A kit app leaves it out: the kit answers at `/_mcp`. |
 
 Commands run with `/bin/sh -c` in the app's root folder. The full schema is
 `kit/recipe/llocal.schema.json`; `llocal-check` applies the rules.
@@ -167,6 +173,9 @@ func main() {
 	app := kit.New() // reads the environment and llocal.json, opens app.db, runs migrations
 	app.Get("/api/orders", listOrders(app))
 	app.Post("/api/orders", addOrder(app))
+	// Each route is also a tool for people's AI agents ("Tools for AI agents").
+	app.Tool("GET /api/orders", kit.Tool{Name: "list_orders", Title: "List orders",
+		Description: "Every order, newest first: its id and its title."})
 	app.Run() // adds /healthz and the front end, serves until stopped
 }
 
@@ -201,8 +210,13 @@ func listOrders(app *kit.App) http.HandlerFunc {
   anything else downloads, never as a page of the app's own. A file `SaveFile` made goes once
   no value in the database names it, so a route never removes one.
 - `kit.CurrentUser(r)` is the person signed in: `ID`, `Email`, `Name`, `Groups`, `Company`,
-  `Guest`. It is nil on machine paths and scheduled calls, and on a page open to the public
-  when the visitor is not signed in.
+  `Guest`, `Owner` (the app's owner or one of its co-owners on llocal, who may run it: no
+  group needs setting up for that) and `Agent` (the name of their AI connection when the
+  request is a tool an agent called for them, `""` from their browser). It is nil on machine
+  paths and scheduled calls, and on a page open to the public when the visitor is not signed
+  in.
+- `app.Tool("POST /api/orders", kit.Tool{...})` gives a route to people's AI agents as a
+  tool ("Tools for AI agents").
 - A schedule's route goes behind `app.Scheduled`, which answers 403 to everything but
   llocal's own call to that path on the app's timetable, so nobody else can run it, even on
   a page open to the public:
@@ -225,15 +239,19 @@ which page. The app never sees a password.
   - `X-LLocal-User-Name`: percent-encoded (decode with `decodeURIComponent` or
     `urllib.parse.unquote`).
   - `X-LLocal-Groups`: comma-separated, each one percent-encoded.
+  - `X-LLocal-Owner`: `true` for the app's owner and co-owners, and not sent for anyone else.
+  - `X-LLocal-Agent`: only on a tool an AI agent called for the person, the name of their AI
+    connection, percent-encoded.
   - `X-LLocal-Identity`: the same facts as a signed token (an EdDSA JWT, keys in
-    `$LLOCAL_JWKS`), for apps that want to check it themselves.
+    `$LLOCAL_JWKS`; its claims are `sub`, `email`, `name`, `groups`, `company`, `guest`,
+    `owner` and, on an agent's call, `agent`), for apps that want to check it themselves.
   - `X-LLocal-Schedule`: on llocal's scheduled calls only, which have no person, a signed
     token (an EdDSA JWT whose header's `typ` is `llocal-schedule+jwt`, keys in
     `$LLOCAL_JWKS`) with the app's host name in `aud`, the path called in `path`, and `exp`,
     a minute on. A schedule's route checks its signature and these, and refuses a call
     without it.
 - **The front end:** `GET /_llocal/me` answers
-  `{"id", "email", "name", "groups", "company", "guest"}`. "Sign out" is a link to
+  `{"id", "email", "name", "groups", "company", "guest", "owner"}`. "Sign out" is a link to
   `/_llocal/logout`.
 - **llocal's account button:** on llocal, each page a signed-in person opens gets a small
   button in its bottom-left corner that says who is signed in and signs them out. Keep that
@@ -244,7 +262,9 @@ which page. The app never sees a password.
 - `company` is the id of the company the app belongs to, or of the personal space it was
   made in. `guest` is true for anyone who isn't one of its people: at a company, someone
   from outside it; in a personal space, anyone but its owners. When anyone can sign up to
-  the app, everyone who does is a guest.
+  the app, everyone who does is a guest. `owner` is true for the app's own owner and
+  co-owners: the people who run it on llocal. What only they may do in the app (its
+  settings, say) is checked against it, in the server.
 
 ### People and their old accounts
 
@@ -271,15 +291,26 @@ CREATE TABLE users (
 
 After the first sign-in, use only the llocal id. `userID` reads on every request and writes
 only on a person's first visit, by email to their old row or as a new row; it never updates
-the row on each request (rule 11):
+the row on each request (rule 11). A tool that reads can't write at all (rule 12), so there
+it only looks: someone the app hasn't seen is found by their email, or has nothing yet.
 
 ```go
-// userID is the app's own id for the person signed in.
+// userID is the app's own id for the person signed in. It is "" for someone the app has
+// never seen who is reading through an AI agent's tool, which can't record them.
 func userID(r *http.Request, db *sql.DB) (string, error) {
 	u := kit.CurrentUser(r)
 	var id string
 	err := db.QueryRowContext(r.Context(), `SELECT id FROM users WHERE llocal_id = ?`, u.ID).Scan(&id)
 	if err != sql.ErrNoRows {
+		return id, err
+	}
+	if kit.Reading(r) {
+		// Their old row, by email, left as it is: their first visit or change gives it their id.
+		err = db.QueryRowContext(r.Context(), `SELECT id FROM users
+			WHERE llocal_id IS NULL AND lower(email) = lower(?)`, u.Email).Scan(&id)
+		if err == sql.ErrNoRows {
+			err = nil
+		}
 		return id, err
 	}
 	err = db.QueryRowContext(r.Context(), `UPDATE users SET llocal_id = ?
@@ -331,6 +362,162 @@ from `kit.CurrentUser(r).Groups` (`X-LLocal-Groups` in a kept app):
    on llocal for that group.
 4. Leave the old role column in its table, for the data copy; the server stops reading it.
 5. Tell the person which group has each role now, and which screens went.
+
+## Tools for AI agents
+
+People use an app in their browser, and through an AI agent that works for them. An app's
+**tools** are what an agent can do in it. Each has a name, a description a model reads, the
+arguments it takes, and whether it only reads. The app serves them at its **door**, `/_mcp`,
+as MCP (the Model Context Protocol), which AI tools speak.
+
+The door answers only a call llocal sends for a person's agent: llocal has signed the person
+in, has checked they may open the app, and tells the app who they are and which of their AI
+connections is calling. Nobody reaches the door from outside, a signed-in browser included.
+
+### In a kit app
+
+A tool is one of the app's routes, named and described:
+
+```go
+app.Get("/api/orders", listOrders(app))
+app.Post("/api/orders", addOrder(app))
+app.Patch("/api/orders/{id}", changeOrder(app))
+app.Delete("/api/orders/{id}", deleteOrder(app))
+
+app.Tool("GET /api/orders", kit.Tool{Name: "list_orders", Title: "List orders",
+	Description: "The person's orders, newest first: each one's id, title and status. Give q for only those with some words in the title.",
+	Input: struct {
+		Q string `json:"q,omitempty" jsonschema:"words to look for in the title"`
+	}{}})
+app.Tool("POST /api/orders", kit.Tool{Name: "add_order", Title: "Add an order",
+	Description: "Adds an order for the person the agent works for. Answers the order, with its id.",
+	Input: struct {
+		Title string `json:"title" jsonschema:"what is ordered, in up to 200 characters"`
+		Note  string `json:"note,omitempty" jsonschema:"anything more to say"`
+	}{}})
+app.Tool("PATCH /api/orders/{id}", kit.Tool{Name: "change_order", Title: "Change an order",
+	Description: "Changes an order's title or status. Send only what changes. Answers the order as it is now.",
+	Input: struct {
+		ID     int64   `json:"id" jsonschema:"the order's id, from list_orders"`
+		Title  *string `json:"title" jsonschema:"what is ordered, in up to 200 characters"`
+		Status *string `json:"status" jsonschema:"open or done"`
+	}{}})
+app.Tool("DELETE /api/orders/{id}", kit.Tool{Name: "delete_order", Title: "Delete an order",
+	Description: "Deletes an order for good. Only the person who added it, or the app's owner, may.",
+	Input: struct {
+		ID int64 `json:"id" jsonschema:"the order's id, from list_orders"`
+	}{}})
+```
+
+The route reads `{id}` with `r.PathValue("id")`, and checks who may, as it does for a browser:
+
+```go
+func deleteOrder(app *kit.App) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		me := kit.CurrentUser(r)
+		var author string
+		err := app.DB.QueryRowContext(r.Context(), `SELECT user_id FROM orders WHERE id = ?`, r.PathValue("id")).Scan(&author)
+		switch {
+		case err == sql.ErrNoRows:
+			http.Error(w, "There's no such order.", http.StatusNotFound)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		case author != me.ID && !me.Owner:
+			http.Error(w, "Only the person who added the order, or the app's owner, may delete it.", http.StatusForbidden)
+		default:
+			if _, err := app.DB.ExecContext(r.Context(), `DELETE FROM orders WHERE id = ?`, r.PathValue("id")); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+```
+
+- **The route** is written as it was registered: its method, a space, its path. The app
+  stops at start, with a sentence, when it has no such route, and for any other mistake in a
+  tool.
+- **A call is a request to that route** as the person the agent works for, through the same
+  middleware and the same checks as a request from their browser. `kit.CurrentUser(r)` is
+  that person, with `Agent` the name of their AI connection. So a tool needs no checks of
+  its own and can do nothing the person can't; and with nobody signed in, there is no call.
+- **Arguments** are `Input`'s fields, named by their `json` tags, each told to the model by
+  a `jsonschema:"..."` tag. A field that is a pointer or has `omitempty` may be left out;
+  the others are required. They reach the route as a browser would send them: those the
+  path names (`{id}`) fill it, and the rest are the query string of a `GET` or a `DELETE`
+  (`?q=paper`) and the JSON body of anything else. `Input` is left out for a tool that takes
+  none. Where a struct can't say it, `Input` is the arguments' JSON Schema itself, as a
+  `json.RawMessage`.
+- **The answer** is what the route answers, its JSON as text. An answer of 400 or above is
+  the tool failing, and its body is what the agent is told, so make it a sentence a person
+  could act on: 400 with what is wrong ("Give the order a title."), 403 with who may, 404
+  with what isn't there. At 500 and above the agent is told only that the app failed; the
+  app's log has why. An empty answer, like a 204, is "Done.".
+- **A tool on a `GET` reads, and every other tool changes.** An AI tool may run one that
+  reads without asking its person, so it has to be true: while it runs, the kit refuses
+  every write to `app.DB` made with the request's context (`r.Context()`), and the tool
+  fails. That is all the kit can stop: a write without that context, to a file or to
+  another service goes through, so a `GET` route makes none (`llocal-check` catches one to
+  the database). Recording a person on their first visit is a write too: a `GET` route
+  that does it skips it when `kit.Reading(r)`, as `userID` does ("People and their old
+  accounts").
+- **An answer is 32 KB at most**, about what a model takes in at once. Over that, a tool
+  that reads fails and tells the agent to narrow what it asks, so give every list an
+  argument that narrows it (a search, a status, a day) and say so in its description. A
+  tool that changes has done its work, and says so without the answer.
+- **Name** a tool `<verb>_<thing>`, in lowercase with underscores: `list_orders`,
+  `add_order`, `change_order`, `delete_order`. Its `Description` is all a model knows of it:
+  what it does, what it answers, and where the ids it takes come from. `Title` is its name
+  for people.
+- **Every route that takes and answers JSON gets a tool.** A route that takes or sends a
+  file, a stream of events, a webhook's route and a schedule's get none, and nothing gets
+  one that the app's screens can't do.
+
+A route can tell an agent's call from a browser's (`kit.CurrentUser(r).Agent != ""`), to
+record that an agent did something. To keep agents from a route, give it no tool.
+
+### Try it
+
+Run the app with `llocal-dev`: it serves the door as its test person's agent and prints the
+line that adds it to an AI tool, like
+`claude mcp add --transport http dev http://localhost:8000/_mcp`. Or call it by hand. Each
+request carries its protocol version in its body's `_meta` and in `MCP-Protocol-Version`,
+and its method in `Mcp-Method`; a `tools/call` names its tool in `Mcp-Name` too. A header
+that says otherwise than the body is refused.
+
+```bash
+v='"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}'
+mcp() { curl -s http://localhost:8000/_mcp -H 'Content-Type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' -H "Mcp-Method: $1" ${3:+-H "Mcp-Name: $3"} -d "$2"; }
+mcp server/discover '{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {'"$v"'}}'
+mcp tools/list '{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {'"$v"'}}'
+mcp tools/call '{"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+  "params": {"name": "delete_order", "arguments": {"id": 1}, '"$v"'}}' delete_order
+```
+
+A call answers `"result": {"content": [{"type": "text", "text": "..."}], "isError": false}`,
+with the route's answer as the text, and `"isError": true` when the tool failed.
+
+### In a kept app
+
+A kept app serves its own door, with an MCP SDK for its language, and names the path in
+`llocal.json`: `"mcp": "/mcp"`. llocal lets nothing through to that path but an agent's
+call. What a door does:
+
+- It speaks MCP's Streamable HTTP transport with nothing kept between calls: each `POST` is
+  answered by itself, with one JSON object (`Content-Type: application/json`), never a
+  stream. In an SDK, that is its stateless mode with JSON responses.
+- It answers protocol version 2026-07-28: `server/discover`, `tools/list` and `tools/call`,
+  each request carrying its version. (The kit's door also answers `initialize`, for AI tools
+  that still open with it.)
+- Each tool has a `name`, a `description`, an `inputSchema` of type `object`, and
+  `annotations.readOnlyHint`: true only for a tool that never writes.
+- The person is in the headers llocal adds to every request ("Who is signed in"), and
+  `X-LLocal-Agent` names their AI connection. A tool does what that person may do in the
+  app, and no more.
+- What an agent can put right is a result with `isError: true` and a sentence that says how.
+  An answer is 32 KB at most.
 
 ## SQLite in place of Postgres or MySQL
 
@@ -428,6 +615,9 @@ app.Get("/api/notes", func(w http.ResponseWriter, r *http.Request) {
 		`SELECT id, body, created_at FROM notes WHERE user_id = ? ORDER BY created_at DESC`, me)
 	// scan rows, then kit.JSON(w, http.StatusOK, notes)
 })
+// The same route, for the person's AI agent (rule 12).
+app.Tool("GET /api/notes", kit.Tool{Name: "list_notes", Title: "List notes",
+	Description: "The person's own notes, newest first: each one's id, its text (body) and when it was written."})
 ```
 
 ```sql
@@ -643,9 +833,13 @@ last check before an upload is always without `-built`.
 | `pages` | each page in the survey (or `/`) answers below 400 |
 | `routes` | each server route in the survey answers below 500 and is still there: not a 405 to its own method, nor the kit's 404 for an address it has no route for (a route's own 404 for a record, like `/api/orders/1`, is what an empty database answers). The old login's routes, and routes marked `removed`, may be gone |
 | `reads` | a standard app's pages and `GET` routes, requested a second time, write nothing to the database, not even a write that changes nothing |
+| `tools` | the app's door answers (`/_mcp` in a standard app, the `mcp` path of a kept app that names one); each tool has a description and says what arguments it takes; and, in a standard app, each tool that reads, called for a person the app has never seen with something for every argument it needs, writes nothing and doesn't try to |
 | `writes` | the app wrote nothing inside its own folder, outside `persistent` and `node_modules` |
 | `tables` | every table in the survey exists in `$LLOCAL_DATA/app.db` |
 | `data-copy` | a row of each old table, with the columns the survey read, goes into the new table of its name by column name, the way llocal's data copy works. Tables `db/import.sql` fills are left to it |
+
+A `warn` line is something to put right that fails nothing: an app whose routes change
+things and that has no tools gets one from `tools`.
 
 It also prints the app's memory at idle (under gVisor, as on llocal, what the app frees when
 it stops; elsewhere its resident memory), how long it took to start, and its size on disk as
@@ -670,6 +864,9 @@ This app runs on llocal in its standard shape; keep it that way (llocal.app/agen
   server, /_llocal/me in the browser. Key data on the llocal id, never on email.
 - A request that only reads never writes to the database: record a person on their first
   visit only.
+- What a person can do in the app, their AI agent can do through a tool: a route that takes
+  and answers JSON gets one (app.Tool), with a description for a model. A tool on a GET
+  never writes.
 - New secrets and build settings go in llocal.json by name, never in the code.
 - No timers in the server: scheduled work is a route behind app.Scheduled plus a
   "schedules" entry.

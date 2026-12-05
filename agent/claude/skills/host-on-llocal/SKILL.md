@@ -14,8 +14,9 @@ The work is a loop: scan, change, check, upload, repeat. In short:
 2. Show the person the plan (what is left, and what llocal's AI would spend converting it),
    ask for the name, the keys and who should open it, and wait for their go-ahead. Then
    `create_app`, and upload the project as it is: llocal scans every upload.
-3. `get_brief`: the changes to make, in order. Make them in a new branch, and add the
-   "Hosting (llocal)" section to `CLAUDE.md`.
+3. `get_brief`: the changes to make, in order. Make them in a new branch, give each route of
+   a server on the kit a tool for the person's AI agent (`app.Tool`), and add the "Hosting
+   (llocal)" section to `CLAUDE.md`.
 4. Check it as agent.md's step 4 says.
 5. `create_upload`, and send the archive with the command it gives.
 6. `get_plan`: what is done since the upload before, and what is still left. Repeat from 3

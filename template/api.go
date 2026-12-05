@@ -13,7 +13,9 @@ import (
 )
 
 // Every endpoint of the app is in this file, and web/src/app/api.ts mirrors it. Each one
-// that writes tells open pages what changed (live.publish), and they read it again.
+// that writes tells open pages what changed (live.publish), and they read it again. Each one
+// that takes and answers JSON is also a tool (tools, below), so a person's AI agent can do
+// what the person can.
 
 type item struct {
 	ID    int64  `json:"id"`
@@ -70,6 +72,48 @@ func routes(app *kit.App, live *hub) {
 	writes.Delete("/api/items/{id}/photo", removeItemPhoto(app, live))
 	writes.Post("/api/item-files", addItemFile(app, live))
 	writes.Delete("/api/item-files/{id}", deleteItemFile(app, live))
+	tools(app)
+}
+
+// byID is the one argument of a tool whose route has only an {id}.
+type byID struct {
+	ID int64 `json:"id" jsonschema:"its id, from the tool that lists them"`
+}
+
+// tools gives what a person can do here to their AI agent. Each tool is a route above,
+// called as that person, so it does what the route lets them do and no more. A tool on a
+// GET only reads, and the kit refuses its writes to the database. The routes that send or take a file,
+// and the stream of events, have none.
+func tools(app *kit.App) {
+	app.Tool("GET /api/items", kit.Tool{Name: "list_items", Title: "List items",
+		Description: "The items, those not done first, by due day: each one's id, title, note, due day, whether it is done and who added it. Give q for only those with some words in them.",
+		Input: struct {
+			Q string `json:"q,omitempty" jsonschema:"words to look for in the title and the note"`
+		}{}})
+	app.Tool("POST /api/items", kit.Tool{Name: "add_item", Title: "Add an item",
+		Description: "Adds an item, in the name of the person the agent works for. Answers the item, with its id.",
+		Input: struct {
+			Title string `json:"title" jsonschema:"what it is, in up to 200 characters"`
+			Note  string `json:"note,omitempty" jsonschema:"more about it, in up to 2,000 characters"`
+			Due   string `json:"due,omitempty" jsonschema:"the day it is due, like 2026-12-31"`
+		}{}})
+	app.Tool("PATCH /api/items/{id}", kit.Tool{Name: "change_item", Title: "Change an item",
+		Description: "Changes an item's title, note, due day or whether it is done. Send only what changes. Answers the item as it is now.",
+		Input: struct {
+			byID
+			itemInput
+		}{}})
+	app.Tool("DELETE /api/items/{id}", kit.Tool{Name: "delete_item", Title: "Delete an item",
+		Description: "Deletes an item for good, with its photo and its files.", Input: byID{}})
+	app.Tool("DELETE /api/items/{id}/photo", kit.Tool{Name: "remove_item_photo", Title: "Remove an item's photo",
+		Description: "Takes the photo off an item. Answers the item as it is now.", Input: byID{}})
+	app.Tool("GET /api/item-files", kit.Tool{Name: "list_item_files", Title: "List items' files",
+		Description: "The files people added to items: each one's id, its item's id (item_id), its name, its size in bytes and who added it. Give item for one item's files.",
+		Input: struct {
+			Item int64 `json:"item,omitempty" jsonschema:"only the files of the item with this id"`
+		}{}})
+	app.Tool("DELETE /api/item-files/{id}", kit.Tool{Name: "delete_item_file", Title: "Delete an item's file",
+		Description: "Deletes a file from its item for good.", Input: byID{}})
 }
 
 // signedIn answers 401 to a write with no one signed in, as from a page open to the public:
@@ -84,9 +128,12 @@ func signedIn(next http.Handler) http.Handler {
 	})
 }
 
+// listItems answers every item, as a screen reads them, or with ?q= only those with its words
+// in them: a tool's answer must fit what an AI agent can take in, so every list can be narrowed.
 func listItems(app *kit.App) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rows, err := app.DB.QueryContext(r.Context(), `SELECT `+itemColumns+` FROM items ORDER BY done, due = '', due, id DESC`)
+		rows, err := app.DB.QueryContext(r.Context(), `SELECT `+itemColumns+` FROM items
+			WHERE title LIKE '%' || ?1 || '%' OR note LIKE '%' || ?1 || '%' ORDER BY done, due = '', due, id DESC`, r.URL.Query().Get("q"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -110,11 +157,12 @@ func listItems(app *kit.App) http.HandlerFunc {
 }
 
 // itemInput is an item's fields as a request sends them; a field left out stays as it is.
+// Its jsonschema tags tell an agent's tool what each is.
 type itemInput struct {
-	Title *string `json:"title"`
-	Note  *string `json:"note"`
-	Due   *string `json:"due"`
-	Done  *bool   `json:"done"`
+	Title *string `json:"title" jsonschema:"what it is, in up to 200 characters"`
+	Note  *string `json:"note" jsonschema:"more about it, in up to 2,000 characters"`
+	Due   *string `json:"due" jsonschema:"the day it is due, like 2026-12-31, or an empty text for none"`
+	Done  *bool   `json:"done" jsonschema:"whether it is done"`
 }
 
 // check trims what was sent and says what is wrong with it, in a sentence for the person. The
@@ -250,9 +298,10 @@ func deleteItem(app *kit.App, live *hub) http.HandlerFunc {
 	}
 }
 
+// listItemFiles answers every item's files, or with ?item= one item's.
 func listItemFiles(app *kit.App) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rows, err := app.DB.QueryContext(r.Context(), `SELECT `+itemFileColumns+` FROM item_files ORDER BY id`)
+		rows, err := app.DB.QueryContext(r.Context(), `SELECT `+itemFileColumns+` FROM item_files WHERE ?1 = '' OR item_id = ?1 ORDER BY id`, r.URL.Query().Get("item"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

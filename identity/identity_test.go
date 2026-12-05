@@ -17,10 +17,10 @@ func TestVerify(t *testing.T) {
 	}
 	now := time.Unix(1_800_000_000, 0)
 	claims := Claims{Subject: "u_1", Audience: "inventory.acme.llocal.app", IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix(),
-		Email: "dana@acme.com", Name: "Dana", Groups: []string{"finance"}, Company: "c_1"}
+		Email: "dana@acme.com", Name: "Dana", Groups: []string{"finance"}, Company: "c_1", Owner: true, Agent: "Claude Code"}
 
 	c, err := Verify(keys, Sign("k1", key, claims), "inventory.acme.llocal.app", now)
-	if err != nil || c.Subject != "u_1" || c.Groups[0] != "finance" || c.Company != "c_1" {
+	if err != nil || c.Subject != "u_1" || c.Groups[0] != "finance" || c.Company != "c_1" || !c.Owner || c.Agent != "Claude Code" {
 		t.Fatalf("valid token: %+v, %v", c, err)
 	}
 
@@ -93,8 +93,12 @@ func TestSet(t *testing.T) {
 	h := http.Header{}
 	Set(h, "k", key, Claims{Subject: "u_1", Email: "dana@acme.com", Name: "Dana Ruiz", Groups: []string{"finance", "a,b"}})
 	if h.Get(Header) == "" || h.Get("X-LLocal-User-Id") != "u_1" || h.Get("X-LLocal-User-Name") != "Dana%20Ruiz" ||
-		h.Get("X-LLocal-Groups") != "finance,a%2Cb" {
+		h.Get("X-LLocal-Groups") != "finance,a%2Cb" || h.Values("X-LLocal-Owner") != nil || h.Values("X-LLocal-Agent") != nil {
 		t.Errorf("headers = %v", h)
+	}
+	Set(h, "k", key, Claims{Subject: "u_1", Owner: true, Agent: "Claude Code"})
+	if h.Get("X-LLocal-Owner") != "true" || h.Get("X-LLocal-Agent") != "Claude%20Code" {
+		t.Errorf("an owner's agent: headers = %v", h)
 	}
 }
 

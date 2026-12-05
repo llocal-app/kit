@@ -101,6 +101,11 @@ func main() {
 `
 }
 
+// with is notesApp with more set up before it runs: a route, a tool.
+func with(app, more string) string {
+	return strings.Replace(app, "app.Run()", more+"\n\tapp.Run()", 1)
+}
+
 func survey(t *testing.T) Survey {
 	s, err := LoadSurvey("testdata/survey.json")
 	if err != nil {
@@ -118,8 +123,11 @@ func TestStarterPasses(t *testing.T) {
 	for _, c := range r.Checks {
 		names = append(names, c.Name)
 	}
-	if got := strings.Join(names, " "); got != "recipe build links old-database login start pages routes reads writes tables data-copy" {
+	if got := strings.Join(names, " "); got != "recipe build links old-database login start pages routes reads tools writes tables data-copy" {
 		t.Errorf("checks = %s", got)
+	}
+	if i := slices.IndexFunc(r.Checks, func(c Result) bool { return c.Warn != "" }); i >= 0 {
+		t.Errorf("the starter, which has a tool for each route, is warned: %+v", r.Checks[i])
 	}
 	if r.IdleMemory == 0 || r.StartMillis == 0 || r.DiskBytes == 0 {
 		t.Errorf("numbers not recorded: %+v", r)
@@ -165,6 +173,84 @@ func TestRoutesThatMayBeGone(t *testing.T) {
 	i := slices.IndexFunc(r.Checks, func(c Result) bool { return c.Name == "routes" })
 	if i < 0 || r.Checks[i].OK || !strings.HasPrefix(r.Checks[i].Reason, "GET /api/gone/1 answered 404, as where the app has no route") || strings.Contains(r.Checks[i].Reason, "more)") {
 		t.Fatalf("checks: %+v", r.Checks)
+	}
+}
+
+// An app whose routes change things and that has no tools is warned, and passes. A route
+// only a machine calls is not one a person's agent would.
+func TestAnAppWithNoToolsIsWarned(t *testing.T) {
+	app := with(notesApp(""), `app.Post("/api/notes", func(w http.ResponseWriter, r *http.Request) {})`)
+	tools := func(dir string, s Survey) Result {
+		r := Run(context.Background(), dir, s)
+		i := slices.IndexFunc(r.Checks, func(c Result) bool { return c.Name == "tools" })
+		if !r.OK || i < 0 {
+			t.Fatalf("checks: %+v", r.Checks)
+		}
+		return r.Checks[i]
+	}
+	dir := starter(t, map[string]string{"main.go": app})
+	if c := tools(dir, survey(t)); !strings.HasPrefix(c.Warn, "the app has no tools for people's AI agents, and it has routes that change things, like POST /api/notes:") || !strings.Contains(c.Warn, "app.Tool") {
+		t.Errorf("no tools: %+v", c)
+	}
+	edit(t, filepath.Join(dir, "llocal.json"), `"static"`, `"machine_paths": ["/api"], "static"`)
+	if c := tools(dir, survey(t)); c.Warn != "" {
+		t.Errorf("only a machine's route changes things: %+v", c)
+	}
+}
+
+// door is a kept app's own server, which answers anything but a POST with a page, and a POST
+// as an MCP door that lists tools.
+func door(tools string) string {
+	return `import http.server, json, os
+
+class Door(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"<p>orders</p>")
+
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers.get("X-LLocal-Agent") != "llocal-check" or self.headers.get("Mcp-Method") != asked["method"]:
+            self.send_error(403)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": {"resultType": "complete", "tools": ` + tools + `}}).encode())
+
+http.server.HTTPServer(("0.0.0.0", int(os.environ["PORT"])), Door).serve_forever()
+`
+}
+
+// A kept app's own door, at the path its llocal.json names, is checked as the kit's is; with
+// none, it is warned of its routes that change things.
+func TestAKeptAppsDoor(t *testing.T) {
+	orders := Survey{Routes: []Route{{Method: "GET", Path: "/api/orders"}, {Method: "POST", Path: "/api/orders"}}}
+	for _, tc := range []struct {
+		what, mcp, tools, reason, warn string
+	}{
+		{"a door with a tool", `, "mcp": "/mcp"`, `[{"name": "list_orders", "description": "Every order.", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}}]`, "", ""},
+		{"a tool with no description", `, "mcp": "/mcp"`, `[{"name": "list_orders", "inputSchema": {"type": "object"}}]`, "tool list_orders has no description", ""},
+		{"a tool that doesn't say what it takes", `, "mcp": "/mcp"`, `[{"name": "list_orders", "description": "Every order."}]`, "tool list_orders doesn't say what arguments it takes", ""},
+		{"a door that isn't one", `, "mcp": "/mcp"`, ``, "didn't answer tools/list (it answered 501, not with JSON", ""},
+		{"a door with no tools", `, "mcp": "/mcp"`, `[]`, "", `like POST /api/orders`},
+		{"no door", ``, `[]`, "", `name its path as "mcp" in llocal.json`},
+	} {
+		dir := t.TempDir()
+		start := "exec python3 server.py"
+		if tc.tools == "" {
+			start = "exec python3 -m http.server $PORT --bind 0.0.0.0"
+		}
+		write(t, dir, map[string]string{
+			"llocal.json": `{"shape": "kept", "base": "python", "start": "` + start + `", "port": ` + freePort(t) + tc.mcp + `}`,
+			"server.py":   door(tc.tools),
+		})
+		r := Run(context.Background(), dir, orders)
+		i := slices.IndexFunc(r.Checks, func(c Result) bool { return c.Name == "tools" })
+		if i < 0 || r.OK != (tc.reason == "") || !strings.Contains(r.Checks[i].Reason, tc.reason) || !strings.Contains(r.Checks[i].Warn, tc.warn) || (tc.warn == "") != (r.Checks[i].Warn == "") {
+			t.Errorf("%s: %+v", tc.what, r.Checks)
+		}
 	}
 }
 
@@ -272,6 +358,16 @@ func TestBrokenVariantsFail(t *testing.T) {
 		app.DB.QueryRowContext(r.Context(), "UPDATE notes SET by_name = ? WHERE user_id = ? RETURNING id", kit.CurrentUser(r).Name, kit.CurrentUser(r).ID).Scan(&id)`)}},
 		{"a column the old table lacks", "data-copy", `can't fill table "notes": its column llocal_id is required and the old notes table has no llocal_id`, map[string]string{
 			"db/migrations/001_notes.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, user_id TEXT NOT NULL, by_name TEXT NOT NULL, llocal_id TEXT NOT NULL);\n"}},
+		// A person recorded on their first visit: a request may, so the reads check passes, and a tool that reads may not.
+		{"a tool that reads writes", "tools", "tool list_notes reads (its route is a GET) but wrote to the database", map[string]string{
+			"main.go": with(notesApp(`var seen int
+		app.DB.QueryRowContext(r.Context(), "SELECT count(*) FROM notes WHERE user_id = ?", kit.CurrentUser(r).ID).Scan(&seen)
+		if seen == 0 {
+			app.DB.ExecContext(r.Context(), "INSERT INTO notes (body, user_id, by_name) VALUES ('seen', ?, '')", kit.CurrentUser(r).ID)
+		}`), `app.Post("/api/notes", func(w http.ResponseWriter, r *http.Request) {})
+	app.Tool("GET /api/notes", kit.Tool{Name: "list_notes", Description: "Every note."})`)}},
+		{"a tool with no route", "start", `tool "add_note": the app has no route POST /api/notes`, map[string]string{
+			"main.go": with(notesApp(""), `app.Tool("POST /api/notes", kit.Tool{Name: "add_note", Description: "Adds a note."})`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := Run(context.Background(), starter(t, tc.files), survey(t))

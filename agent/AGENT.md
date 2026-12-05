@@ -126,6 +126,14 @@ people (sign-up, passwords, an admin's list of accounts) go, since llocal does t
 person which screens went and which group now decides what ("Who may do what"). A route the
 person agreed should go gets `"removed": "<why>"` in `survey.json`.
 
+What a person can do in the app, their AI agent should be able to do through a tool (rule
+12, "Tools for AI agents"). In a server on the kit, give each route that takes and answers
+JSON a tool beside it, with `app.Tool`: a name, a title, a description written for a model
+that has never seen the app, and its arguments. A tool is its route, called as the person,
+so it adds no checks and opens nothing new; a route that reads is a `GET` and never writes.
+For a kept server it is more work, an MCP SDK in its own language serving them at a path
+`llocal.json` names as `mcp`: tell the person, and add them if they want them.
+
 A Go server starts from the kit's starter app: `go mod download -json llocal.app/kit@latest`
 prints the kit's folder as `Dir`; copy `Dir/starter` and make the copy writable
 (`chmod -R u+w`). It is part of the kit, with no `go.mod` of its own: in it, run
@@ -148,7 +156,8 @@ On macOS, Linux or WSL, with Go installed:
 go run llocal.app/kit/cmd/llocal-check@latest -survey survey.json .
 ```
 
-Fix every `FAIL` line and run it again. Each run installs and builds a fresh copy of what the
+Fix every `FAIL` line and run it again; a `warn` line stops nothing, and is worth putting
+right. Each run installs and builds a fresh copy of what the
 upload would send, as llocal does, so it takes minutes. While you fix how the app runs, once
 you have built it in its folder, `-built` checks the folder as it is, quicker; it skips the
 upload, install, build and links checks, so the last check before an upload is without

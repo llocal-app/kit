@@ -4,9 +4,11 @@
 // real. In the app's folder, with its dependencies installed, it runs llocal.json's build,
 // migrate and start with the settings llocal gives (a key set of its own in LLOCAL_JWKS),
 // and serves the app at -addr with /_llocal/me answered. A POST to a schedule's path goes as
-// llocal's schedule sends it: with the schedule's token, and no one signed in.
+// llocal's schedule sends it: with the schedule's token, and no one signed in. A request to
+// the app's door for AI agents (/_mcp, or the path a kept app names) goes as llocal sends an
+// agent's: as the test person's agent, so an AI tool on this computer can try the app's tools.
 //
-//	llocal-dev [-addr localhost:8000] [-data dir] [-email a@b.c] [-name "Dev Person"] [-groups a,b]
+//	llocal-dev [-addr localhost:8000] [-data dir] [-email a@b.c] [-name "Dev Person"] [-groups a,b] [-owner=false]
 package main
 
 import (
@@ -36,6 +38,7 @@ func main() {
 	email := flag.String("email", "dev@example.com", "the test person's email")
 	name := flag.String("name", "Dev Person", "the test person's name")
 	groups := flag.String("groups", "", "the test person's groups, comma-separated")
+	owner := flag.Bool("owner", true, "the test person owns the app; -owner=false to try it as someone who doesn't")
 	flag.Parse()
 
 	rec, err := recipe.Load("llocal.json")
@@ -90,31 +93,44 @@ func main() {
 		log.Fatalf("the app stopped: %v", app.ProcessState)
 	}()
 
-	person := identity.Claims{Subject: "u_dev", Audience: host, Email: *email, Name: *name, Groups: []string{}, Company: "c_dev"}
+	person := identity.Claims{Subject: "u_dev", Audience: host, Email: *email, Name: *name, Groups: []string{}, Company: "c_dev", Owner: *owner}
 	if *groups != "" {
 		person.Groups = strings.Split(*groups, ",")
 	}
+	door := rec.DoorPath()
 	to := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(rec.Port))}
 	mux := http.NewServeMux()
 	mux.Handle("/", &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(to)
+		for name := range r.Out.Header {
+			if strings.HasPrefix(name, "X-Llocal-") {
+				r.Out.Header.Del(name)
+			}
+		}
 		now := time.Now()
-		if p := r.In.URL.Path; r.In.Method == http.MethodPost && slices.ContainsFunc(rec.Schedules, func(s recipe.Schedule) bool { return s.Path == p }) {
+		p := r.In.URL.Path
+		if r.In.Method == http.MethodPost && slices.ContainsFunc(rec.Schedules, func(s recipe.Schedule) bool { return s.Path == p }) {
 			r.Out.Header.Set(identity.ScheduleHeader, identity.SignSchedule("dev", key, identity.Schedule{Audience: host, Path: p, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
 			return
 		}
 		c := person
 		c.IssuedAt, c.Expires = now.Unix(), now.Add(time.Minute).Unix()
+		if door != "" && (p == door || strings.HasPrefix(p, door+"/")) {
+			c.Agent = "llocal-dev"
+		}
 		identity.Set(r.Out.Header, "dev", key, c)
 	}})
 	mux.HandleFunc("/_llocal/", http.NotFound)
 	mux.HandleFunc("GET /_llocal/me", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"id": person.Subject, "email": person.Email, "name": person.Name, "groups": person.Groups, "company": person.Company, "guest": person.Guest})
+		json.NewEncoder(w).Encode(map[string]any{"id": person.Subject, "email": person.Email, "name": person.Name, "groups": person.Groups, "company": person.Company, "guest": person.Guest, "owner": person.Owner})
 	})
 	mux.HandleFunc("/_llocal/logout", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("llocal-dev keeps everyone signed in as " + person.Name + ". On llocal, this signs the person out.\n"))
 	})
 	log.Printf("the app is at http://%s, signed in as %s <%s>, with its data in %s (development only)", *addr, person.Name, person.Email, *data)
+	if door != "" {
+		log.Printf("its tools, for an AI agent to use as %s, are at http://%s%s (MCP). To add them to Claude Code: claude mcp add --transport http dev http://%s%s", person.Name, *addr, door, *addr, door)
+	}
 	log.Fatal(http.Serve(ln, mux))
 }

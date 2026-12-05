@@ -80,6 +80,10 @@ and their ranges are in [BENCHMARK.md](BENCHMARK.md).
   everything else downloaded, and a file gone once no record names it.
 - **No login screen.** The kit checks a signed token on each request and hands the route the
   person: `kit.CurrentUser(r)`, with a stable id, email, name, groups and company.
+- **Tools for AI agents.** `app.Tool` gives a route to people's AI agents as a tool: a name,
+  a description and the arguments it takes. The kit serves them as MCP at `/_mcp`, each
+  called as the person the agent works for, so a tool does what that person may do in the
+  app and no more, and one that only reads is refused its writes to the database.
 - **`llocal.json`** at the root says how to build and start it and what it needs: secrets by
   name, outside services, schedules, webhook paths.
 
@@ -112,8 +116,9 @@ go get llocal.app/kit
 go run llocal.app/kit/cmd/llocal-dev
 ```
 
-Open http://localhost:8000. The starter is a page of notes: `main.go` has its two routes,
-`db/migrations/001_notes.sql` its table and `web/` its front end. Build yours from there.
+Open http://localhost:8000. The starter is a page of notes: `main.go` has its two routes and
+a tool for each, `db/migrations/001_notes.sql` its table and `web/` its front end. Build
+yours from there.
 Keep `LLOCAL-KIT-LICENSE`, which covers the code that came from the kit; the rest of the app
 is yours.
 
@@ -141,11 +146,17 @@ Keep its `LLOCAL-KIT-LICENSE` too. Its typeface, Figtree, is under the SIL Open 
 says, sets `PORT`, `HOST`, `LLOCAL_URL`, `LLOCAL_DATA` and `LLOCAL_JWKS` (a key set of its
 own), and puts a stand-in for sign-in in front of it at http://localhost:8000 that signs
 every request in as one test person. `TZ` and the app's secrets come from your shell. Anyone
-who can reach that address is that person, so it listens on this computer only.
+who can reach that address is that person, so it listens on this computer only. It serves
+the app's tools at `/_mcp` as that person's AI agent, and prints the line that adds them to
+Claude Code, so you can try the app from an AI tool as well as a browser.
 
 ```bash
-go run llocal.app/kit/cmd/llocal-dev -name "Dana Ruiz" -email dana@example.com -groups finance
+go run llocal.app/kit/cmd/llocal-dev -name "Dana Ruiz" -email dana@example.com -groups finance -owner=false
 ```
+
+The test person owns the app unless `-owner=false`. Their id is always `u_dev`, whatever the
+name and email, so to try what someone else may do, give a row another `user_id` in the
+database. One `llocal-dev` runs an app at a time: the app's port is `llocal.json`'s.
 
 Its data stays between runs, in a folder named after the app's folder that `llocal-dev`
 prints; `-data` picks another.
@@ -159,8 +170,8 @@ go run llocal.app/kit/cmd/llocal-check .
 The checker builds a fresh copy of what llocal would take in, runs it the way llocal does
 and prints one line per check, each failure with what to do about it: it builds, keeps every
 link inside the app, starts on `$PORT` on every interface, writes only under `$LLOCAL_DATA`,
-makes its tables, has no login screen of its own, and its pages and routes answer without
-errors.
+makes its tables, has no login screen of its own, its pages and routes answer without
+errors, and its tools are described and write nothing when they only read.
 
 To bring an existing app, `go run llocal.app/kit/cmd/llocal-survey .` describes it (its
 framework, pages, routes, database, login and the keys it reads, never their values), and
@@ -190,6 +201,8 @@ signed in. So, before anyone else can reach the app, put a sign-in proxy in fron
 - removes any `X-LLocal-*` header a visitor sends,
 - adds the token for the person, signed with its own key, whose public half is the app's
   `LLOCAL_JWKS`,
+- lets nothing reach `/_mcp` but a call it makes for a person's AI agent, whose token names
+  the agent (`agent`): the kit's tools answer no other,
 - answers `/_llocal/me` (who is signed in, for the front end) and `/_llocal/logout`.
 
 Or change `identify` in [kit.go](kit.go) to trust your proxy's own header. An app that keeps

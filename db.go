@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -40,7 +41,20 @@ func openDB(path string) (*sql.DB, error) {
 // beside them.
 type writer chan struct{}
 
+// readingKey marks the context of a tool that reads while an agent's call runs it. Its value
+// is an *atomic.Bool, set once the tool tries to write.
+type readingKey struct{}
+
+var errReading = errors.New("a tool that reads tried to write to the database: its route is a GET, and a request that only reads never writes")
+
+// lock takes the writer's turn. A tool that reads is refused it, and the try counts as a
+// turn, so llocal's checker sees it.
 func (w writer) lock(ctx context.Context) error {
+	if wrote, ok := ctx.Value(readingKey{}).(*atomic.Bool); ok {
+		wrote.Store(true)
+		turns.Add(1)
+		return errReading
+	}
 	select {
 	case w <- struct{}{}:
 		return nil
@@ -59,8 +73,8 @@ func (w writer) lock(ctx context.Context) error {
 }
 
 // turns counts the writer's turns taken: by writes, even those that change nothing, and by
-// transactions. /healthz tells llocal's checker, which fails a request that only reads but
-// takes one.
+// transactions. /healthz tells llocal's checker, which fails a request or a tool that only
+// reads but takes one.
 var turns atomic.Int64
 
 func (w writer) unlock() {
@@ -95,7 +109,8 @@ type sqliteConn interface {
 }
 
 // liteConn takes the writer's turn for each transaction, each statement run outside one,
-// and each query that writes (RETURNING) until its rows are closed, prepared or not.
+// and each query that may write (any but a plain read) until its rows are closed, prepared or
+// not.
 type liteConn struct {
 	sqliteConn
 	w  writer
@@ -120,7 +135,7 @@ func (c *liteConn) ExecContext(ctx context.Context, query string, args []driver.
 }
 
 func (c *liteConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.query(ctx, returning.MatchString(query), func() (driver.Rows, error) { return c.sqliteConn.QueryContext(ctx, query, args) })
+	return c.query(ctx, mayWrite(query), func() (driver.Rows, error) { return c.sqliteConn.QueryContext(ctx, query, args) })
 }
 
 func (c *liteConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
@@ -128,7 +143,7 @@ func (c *liteConn) PrepareContext(ctx context.Context, query string) (driver.Stm
 	if err != nil {
 		return nil, err
 	}
-	return liteStmt{s.(sqliteStmt), c, returning.MatchString(query)}, nil
+	return liteStmt{s.(sqliteStmt), c, mayWrite(query)}, nil
 }
 
 func (c *liteConn) exec(ctx context.Context, run func() (driver.Result, error)) (driver.Result, error) {
@@ -141,7 +156,16 @@ func (c *liteConn) exec(ctx context.Context, run func() (driver.Result, error)) 
 	return run()
 }
 
-var returning = regexp.MustCompile(`(?i)\breturning\b`)
+var (
+	returning = regexp.MustCompile(`(?i)\breturning\b`)
+	plainRead = regexp.MustCompile(`(?is)^(\s|--[^\n]*\n|/\*.*?\*/)*(select|with|values|explain|pragma)\b`)
+)
+
+// mayWrite says a query may write: it has RETURNING, or is anything but a plain read, like
+// an INSERT run as a query.
+func mayWrite(query string) bool {
+	return returning.MatchString(query) || !plainRead.MatchString(query)
+}
 
 func (c *liteConn) query(ctx context.Context, writes bool, run func() (driver.Rows, error)) (driver.Rows, error) {
 	if c.tx || !writes {

@@ -1,7 +1,8 @@
 // Package identity is the X-LLocal-Identity token the gateway adds to every request it
-// forwards to an app for a signed-in person, and the X-LLocal-Schedule token it adds to
-// each call it makes on the app's timetable: JWTs signed with Ed25519 (alg EdDSA), each of
-// its own type, checked against the public keys the runner hands the app in LLOCAL_JWKS.
+// forwards to an app for a signed-in person, or for their AI agent, and the
+// X-LLocal-Schedule token it adds to each call it makes on the app's timetable: JWTs signed
+// with Ed25519 (alg EdDSA), each of its own type, checked against the public keys the runner
+// hands the app in LLOCAL_JWKS.
 package identity
 
 import (
@@ -39,6 +40,10 @@ type Claims struct {
 	Groups   []string `json:"groups"`
 	Company  string   `json:"company"`
 	Guest    bool     `json:"guest"`
+	// Owner: the person is the app's owner or one of its co-owners.
+	Owner bool `json:"owner"`
+	// Agent names the AI connection the call came through. A browser's request has none.
+	Agent string `json:"agent,omitempty"`
 }
 
 // Schedule is a call llocal makes on an app's timetable: to the app at Audience, its host
@@ -104,7 +109,8 @@ func (k Keys) JWKS() []byte {
 }
 
 // Set puts c on a request the gateway forwards to an app: the signed token, and the plain
-// headers a kept app reads, with the name and each group percent-encoded.
+// headers a kept app reads, with the name, each group and the agent percent-encoded.
+// X-LLocal-Owner is there only for an owner, and X-LLocal-Agent only on an agent's call.
 func Set(h http.Header, kid string, key ed25519.PrivateKey, c Claims) {
 	groups := make([]string, len(c.Groups))
 	for i, g := range c.Groups {
@@ -115,6 +121,12 @@ func Set(h http.Header, kid string, key ed25519.PrivateKey, c Claims) {
 	h.Set("X-LLocal-User-Email", c.Email)
 	h.Set("X-LLocal-User-Name", url.PathEscape(c.Name))
 	h.Set("X-LLocal-Groups", strings.Join(groups, ","))
+	if c.Owner {
+		h.Set("X-LLocal-Owner", "true")
+	}
+	if c.Agent != "" {
+		h.Set("X-LLocal-Agent", url.PathEscape(c.Agent))
+	}
 }
 
 func Sign(kid string, key ed25519.PrivateKey, c Claims) string {

@@ -39,6 +39,9 @@ type Result struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Reason string `json:"reason,omitempty"`
+	// Warn is what a check that passed still has to say: something to put right that stops
+	// nothing.
+	Warn string `json:"warn,omitempty"`
 }
 
 type Report struct {
@@ -267,6 +270,7 @@ func (c *checker) serve(ctx context.Context) {
 	if c.rec.Shape == "standard" {
 		c.add("reads", c.reads(ctx, db, pages))
 	}
+	c.tools(ctx, db)
 	time.Sleep(time.Second)
 	c.report.IdleMemory = p.stopMeasured()
 	c.add("writes", c.writes(before))
@@ -402,31 +406,11 @@ func (c *checker) routes(ctx context.Context) error {
 // and fails on one that writes to the database: one that changes it, or, in an app on this
 // kit, one that takes the writer's turn, as a write that changes nothing does.
 func (c *checker) reads(ctx context.Context, file string, pages []Route) error {
-	db, err := sql.Open("sqlite", file+"?_pragma=busy_timeout(5000)")
+	wrote, done, err := c.watch(ctx, file)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	// data_version changes when another connection, here the app's, has written.
-	version := func() (int64, error) {
-		var v int64
-		err := conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v)
-		return v, err
-	}
-	turns := func() string {
-		a, _ := c.do(ctx, http.MethodGet, c.rec.HealthPath(), false)
-		return a.turns
-	}
-	was, err := version()
-	if err != nil {
-		return err
-	}
-	taken := turns()
+	defer done()
 	for _, r := range slices.Concat(pages, c.survey.Routes) {
 		if r.Method != "" && !strings.EqualFold(r.Method, http.MethodGet) {
 			continue
@@ -435,11 +419,44 @@ func (c *checker) reads(ctx context.Context, file string, pages []Route) error {
 		if _, err := c.do(ctx, http.MethodGet, p, true); err != nil {
 			continue
 		}
-		if now, err := version(); err != nil || now != was || turns() != taken {
+		if w, err := wrote(); err != nil || w {
 			return cmp.Or(err, fmt.Errorf("GET %s wrote to the database: a request that only reads must not write, not even a write that changes nothing, since every write waits for SQLite's one writer; record a person on their first visit only, not on every request", p))
 		}
 	}
 	return nil
+}
+
+// watch watches the app's database, until done. wrote says whether the app has written to it
+// since watch or since wrote last said: changed it, or, in an app on this kit, taken the
+// writer's turn or been refused it.
+func (c *checker) watch(ctx context.Context, file string) (wrote func() (bool, error), done func(), err error) {
+	db, err := sql.Open("sqlite", file+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		db.Close()
+		return nil, nil, err
+	}
+	// data_version changes when another connection, here the app's, has written.
+	state := func() (version int64, turns string, err error) {
+		a, _ := c.do(ctx, http.MethodGet, c.rec.HealthPath(), false)
+		err = conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version)
+		return version, a.turns, err
+	}
+	was, taken, err := state()
+	if err != nil {
+		conn.Close()
+		db.Close()
+		return nil, nil, err
+	}
+	return func() (bool, error) {
+		now, turns, err := state()
+		w := now != was || turns != taken
+		was, taken = now, turns
+		return w, err
+	}, func() { conn.Close(); db.Close() }, nil
 }
 
 func joined(failed []string) error {

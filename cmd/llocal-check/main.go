@@ -1,4 +1,5 @@
-// llocal-check says whether an app is in llocal's standard shape. It exits 1 if not.
+// llocal-check says whether an app is in llocal's standard shape. It exits 1 if not. A warn
+// line is something to put right that stops nothing.
 //
 //	llocal-check [-survey survey.json] [-json] [-built] [dir]
 //
@@ -54,10 +55,13 @@ func main() {
 		json.NewEncoder(os.Stdout).Encode(report)
 	} else {
 		for _, r := range report.Checks {
-			if r.OK {
-				fmt.Printf("ok    %s\n", r.Name)
-			} else {
+			switch {
+			case !r.OK:
 				fmt.Printf("FAIL  %s: %s\n", r.Name, r.Reason)
+			case r.Warn != "":
+				fmt.Printf("warn  %s: %s\n", r.Name, r.Warn)
+			default:
+				fmt.Printf("ok    %s\n", r.Name)
 			}
 		}
 		if report.IdleMemory > 0 {

@@ -1,7 +1,8 @@
 // Package kit is the standard shape of an app hosted on llocal: settings from the
 // environment, SQLite at $LLOCAL_DATA/app.db with migrations from db/migrations, files
 // under $LLOCAL_DATA/files, the front end from llocal.json's static folder, /healthz,
-// and who is signed in from the gateway's identity token. See STANDARD.md.
+// who is signed in from the gateway's identity token, and the app's tools for people's AI
+// agents at /_mcp. See STANDARD.md.
 package kit
 
 import (
@@ -41,7 +42,11 @@ type App struct {
 	static   string
 	keys     identity.Keys
 	audience string
+	origin   string
 	wrote    chan struct{}
+	tools    []*tool
+	// untooled lists the routes that change things and no tool calls, for llocal's checker.
+	untooled string
 }
 
 // User is the person signed in, as the gateway vouches for them. ID is stable and never
@@ -53,6 +58,11 @@ type User struct {
 	Groups  []string `json:"groups"`
 	Company string   `json:"company"`
 	Guest   bool     `json:"guest"`
+	// Owner: the person is the app's owner or one of its co-owners.
+	Owner bool `json:"owner"`
+	// Agent is the name of the person's AI connection when the request is a tool an agent
+	// called for them, and "" when it came from their browser.
+	Agent string `json:"agent"`
 }
 
 type userKey struct{}
@@ -113,9 +123,11 @@ func open() (*App, error) {
 		static:   rec.Static,
 		keys:     keys,
 		audience: u.Hostname(),
+		origin:   u.Scheme + "://" + u.Host,
 		wrote:    make(chan struct{}, 1),
+		tools:    []*tool{},
 	}
-	a.Use(middleware.Recoverer, logErrors, a.identify, a.noteWrites)
+	a.Use(middleware.Recoverer, logErrors, a.identify, a.door, a.noteWrites)
 	return a, nil
 }
 
@@ -148,8 +160,11 @@ func (h *head) Write(p []byte) (int, error) {
 }
 
 // Run adds /healthz and the front end after the app's own routes, then serves until
-// SIGTERM or SIGINT.
+// SIGTERM or SIGINT. A tool whose route the app doesn't have stops it.
 func (a *App) Run() {
+	if err := a.bind(); err != nil {
+		log.Fatal(err)
+	}
 	a.mount()
 	go a.sweeper()
 	srv := &http.Server{Addr: a.addr, Handler: a}
@@ -188,7 +203,8 @@ func (a *App) mount() {
 	}
 }
 
-// CurrentUser is the person signed in, or nil on paths that machines or the public reach.
+// CurrentUser is the person signed in, or nil on paths that machines or the public reach. In
+// a tool an AI agent called, it is the person the agent works for.
 func CurrentUser(r *http.Request) *User {
 	u, _ := r.Context().Value(userKey{}).(*User)
 	return u
@@ -212,7 +228,7 @@ func (a *App) identify(next http.Handler) http.Handler {
 			http.Error(w, "identity: "+err.Error(), http.StatusUnauthorized)
 			return
 		}
-		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest}
+		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest, Owner: c.Owner, Agent: c.Agent}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 	})
 }
