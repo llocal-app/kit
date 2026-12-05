@@ -77,7 +77,9 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
    `schedules` entry; llocal sends a `POST` to the route on its timetable, signed, and the
    route refuses any other caller (`app.Scheduled` in a kit app).
 9. **Webhooks** (Stripe, Twilio, GitHub) get a route listed in `machine_paths`. The app
-   still checks the sender's signature with its own secret.
+   still checks the sender's signature with its own secret. Pages built for anyone, with
+   no sign-in (a help center, a form, a booking page, a callback that brings no key), are
+   listed in `public_paths`. Nobody is signed in there, so they never show one person's data.
 10. **Keep the app's API paths.** If the front end called `/api/orders`, the new server
     answers `/api/orders`, so the front end changes as little as possible. Server routes
     live under `/api/`. `/_llocal/` and `/healthz` are taken.
@@ -102,7 +104,8 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
   "secrets": ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"],
   "services": ["stripe"],
   "schedules": [{ "path": "/api/tasks/send-reminders", "cron": "0 7 * * 1-5" }],
-  "machine_paths": ["/api/webhooks/stripe"]
+  "machine_paths": ["/api/webhooks/stripe"],
+  "public_paths": ["/help", "/api/forms"]
 }
 ```
 
@@ -122,6 +125,7 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
 | `services` | outside services still used, like `stripe`, `openai`, `quickbooks`, `twilio`. |
 | `schedules` | `{ "path", "cron" }`: llocal sends a `POST` to the path on a five-field cron timetable (numbers only) in the app's time zone, with no one signed in and a token that says it is llocal's call to that path. |
 | `machine_paths` | paths machines may call with an access key, like webhooks. A path also covers the paths below it. |
+| `public_paths` | paths the app is built to open to anyone, with no sign-in, like `/help` or `/hooks/slack`. A path also covers the paths below it. A suggestion, never a grant: llocal shows them to the app's owner once at Go live, and they open only once the owner confirms. Not `/` (that is the owner's choice of who gets in) and nothing under `/_llocal/`. |
 
 Commands run with `/bin/sh -c` in the app's root folder. The full schema is
 `kit/recipe/llocal.schema.json`; `llocal-check` applies the rules.

@@ -59,6 +59,11 @@
       "type": "array",
       "items": { "type": "string", "pattern": "^/" },
       "description": "Paths open to machines with an access key, like webhooks."
+    },
+    "public_paths": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^/." },
+      "description": "Paths the app is built to open to anyone, with no sign-in, like /help or /hooks/slack. A suggestion: the app's owner is asked once at Go live and opens them with one click."
     }
   }
 }

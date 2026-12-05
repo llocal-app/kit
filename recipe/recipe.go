@@ -51,6 +51,7 @@ type Recipe struct {
 	Services      []string   `json:"services,omitempty"`
 	Schedules     []Schedule `json:"schedules,omitempty"`
 	MachinePaths  []string   `json:"machine_paths,omitempty"`
+	PublicPaths   []string   `json:"public_paths,omitempty"`
 }
 
 type Schedule struct {
@@ -142,6 +143,14 @@ func (r *Recipe) validate() error {
 	for _, p := range r.MachinePaths {
 		if !strings.HasPrefix(p, "/") {
 			return fmt.Errorf("machine path %q must start with /", p)
+		}
+	}
+	for _, p := range r.PublicPaths {
+		switch {
+		case !strings.HasPrefix(p, "/") || strings.Trim(p, "/*") == "":
+			return fmt.Errorf("public path %q must be a page under the app, like /help", p)
+		case strings.EqualFold(p, "/_llocal") || strings.HasPrefix(strings.ToLower(p), "/_llocal/"):
+			return fmt.Errorf("public path %q is llocal's own", p)
 		}
 	}
 	return nil
