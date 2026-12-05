@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -81,8 +80,15 @@ type tool struct {
 	Annotations struct {
 		Reads bool `json:"readOnlyHint"`
 	} `json:"annotations"`
+	// Meta names the route a call is a request to, so what stands in front of the app can
+	// hold the person to the rules on the path the call will reach.
+	Meta            map[string]string `json:"_meta"`
 	method, pattern string
 }
+
+// RouteMeta is the key, in a listed tool's _meta, of the route a call to it is a request to,
+// like "PATCH /api/items/{id}": its arguments fill the path's {names}.
+const RouteMeta = "app.llocal/route"
 
 const (
 	// protocol is the MCP revision the door speaks, in which every request stands alone.
@@ -95,8 +101,6 @@ var (
 	// older are the revisions that open with initialize, which the door also answers.
 	older    = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 	toolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
-	// hole is a name in a route's path, like {id} or {id:[0-9]+}.
-	hole = regexp.MustCompile(`\{([^}:]+)[^}]*\}`)
 )
 
 func (a *App) addTool(route string, t Tool) error {
@@ -115,12 +119,12 @@ func (a *App) addTool(route string, t Tool) error {
 		return err
 	}
 	fields, _ := schema["properties"].(map[string]any)
-	for _, h := range hole.FindAllStringSubmatch(pattern, -1) {
-		if fields[h[1]] == nil {
-			return fmt.Errorf("its route has {%s}, so its Input needs a field named %s", h[1], h[1])
+	for _, h := range recipe.Holes(pattern) {
+		if fields[h] == nil {
+			return fmt.Errorf("its route has {%s}, so its Input needs a field named %s", h, h)
 		}
 	}
-	added := &tool{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: schema, method: method, pattern: pattern}
+	added := &tool{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: schema, Meta: map[string]string{RouteMeta: route}, method: method, pattern: pattern}
 	added.Annotations.Reads = method == http.MethodGet
 	a.tools = append(a.tools, added)
 	return nil
@@ -352,18 +356,7 @@ func named(v string) string {
 // call runs a tool: a request to its route as the person r came for, through the app's own
 // router. It answers what to tell the agent, and whether the tool failed.
 func (a *App) call(r *http.Request, t *tool, arguments map[string]any) (string, bool) {
-	args := map[string]any{}
-	maps.Copy(args, arguments)
-	var missing string
-	path := hole.ReplaceAllStringFunc(t.pattern, func(h string) string {
-		name := hole.FindStringSubmatch(h)[1]
-		v := plain(args[name])
-		delete(args, name)
-		if v == "" {
-			missing = name
-		}
-		return url.PathEscape(v)
-	})
+	path, args, missing := recipe.Fill(t.pattern, arguments)
 	if missing != "" {
 		return fmt.Sprintf("%s needs %s.", t.Name, missing), true
 	}
@@ -376,10 +369,10 @@ func (a *App) call(r *http.Request, t *tool, arguments map[string]any) (string, 
 				list = []any{v}
 			}
 			for _, v := range list {
-				if plain(v) == "" && v != "" {
+				if recipe.Plain(v) == "" && v != "" {
 					return fmt.Sprintf("%s takes %s as text, a number, true or false, or a list of them.", t.Name, k), true
 				}
-				q.Add(k, plain(v))
+				q.Add(k, recipe.Plain(v))
 			}
 		}
 		if len(q) > 0 {
@@ -414,16 +407,6 @@ func (a *App) call(r *http.Request, t *tool, arguments map[string]any) (string, 
 		return "Done. The app's answer is left out: it is too long to pass on (over 32 KB).", false
 	}
 	return cmp.Or(said, "Done."), false
-}
-
-// plain is an argument as a path or a query string carries it: a string, a number, true or
-// false. Anything else is "".
-func plain(v any) string {
-	switch v.(type) {
-	case string, json.Number, bool:
-		return fmt.Sprint(v)
-	}
-	return ""
 }
 
 // answer is what a tool's route answered, its body kept up to the cap.

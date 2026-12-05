@@ -3,6 +3,7 @@ package kit
 import (
 	"crypto/ed25519"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,6 +55,27 @@ func TestRolesAndPeople(t *testing.T) {
 		a.ServeHTTP(w, req)
 		return w
 	}
+	send := func(body, token string) int {
+		req := httptest.NewRequest("POST", identity.PeoplePath, strings.NewReader(body))
+		req.Header.Set(identity.PeopleHeader, token)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, req)
+		return w.Code
+	}
+	signed := func(body string) string {
+		now := time.Now()
+		return identity.SignPeople("k", key, identity.People{Audience: "crm.acme.llocal.app", Digest: identity.Digest([]byte(body)), IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()})
+	}
+	here := func() (ids []string) {
+		people, err := a.People(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range people {
+			ids = append(ids, p.ID)
+		}
+		return ids
+	}
 	dana := identity.Claims{Subject: "u_dana", Name: "Dana", Email: "dana@acme.com", Roles: []string{"Sales"}}
 	w := ask("GET", "/api/me", dana)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"number":1`) || !strings.Contains(w.Body.String(), `"roles":["Sales"]`) || w.Header().Get("X-Manager") != "" {
@@ -61,6 +83,15 @@ func TestRolesAndPeople(t *testing.T) {
 	}
 	if w := ask("POST", "/api/deals", dana); w.Code != 200 {
 		t.Fatalf("a deal owned by Dana's number: %d %s", w.Code, w.Body)
+	}
+	// Only llocal's list says who is here: until one names her, Dana has a number for the app's
+	// rows and her identity's roles, and is none of the people an app may pick.
+	if ids := here(); len(ids) != 0 {
+		t.Fatalf("before llocal's list, People = %v", ids)
+	}
+	first := `{"people": [{"id": "u_dana", "name": "Dana", "email": "dana@acme.com", "roles": ["Sales"], "groups": []}], "groups": [], "forgotten": []}`
+	if code := send(first, signed(first)); code != 204 || !slices.Equal(here(), []string{"u_dana"}) {
+		t.Fatalf("llocal's first list: %d, People = %v", code, here())
 	}
 
 	// Once known, a request writes nothing; a change at llocal is written once.
@@ -87,17 +118,6 @@ func TestRolesAndPeople(t *testing.T) {
 	    {"id": "u_lee", "name": "Lee", "email": "lee@acme.com", "roles": ["Sales"], "groups": ["g_sales"]}],
 	  "groups": [{"id": "g_sales", "name": "Sales team"}],
 	  "forgotten": ["u_kim"]}`
-	send := func(body, token string) int {
-		req := httptest.NewRequest("POST", identity.PeoplePath, strings.NewReader(body))
-		req.Header.Set(identity.PeopleHeader, token)
-		w := httptest.NewRecorder()
-		a.ServeHTTP(w, req)
-		return w.Code
-	}
-	signed := func(body string) string {
-		now := time.Now()
-		return identity.SignPeople("k", key, identity.People{Audience: "crm.acme.llocal.app", Digest: identity.Digest([]byte(body)), IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()})
-	}
 	if code := send(body, signed(`{"people": []}`)); code != 403 {
 		t.Errorf("a call signed for another body: %d", code)
 	}
@@ -127,6 +147,19 @@ func TestRolesAndPeople(t *testing.T) {
 		}
 	}
 
+	// Someone the list left out, or never named, visits signed in: they keep their number and
+	// their identity's roles, and stay gone.
+	for _, c := range []identity.Claims{{Subject: "u_sam", Name: "Sam", Email: "sam@acme.com", Roles: []string{"Manager"}}, {Subject: "u_pat", Name: "Pat", Email: "pat@else.com", Guest: true, Roles: []string{"Sales"}}} {
+		w := ask("GET", "/api/me", c)
+		var got User
+		json.Unmarshal(w.Body.Bytes(), &got)
+		var number int64
+		a.DB.QueryRow(`SELECT id FROM _user WHERE llocal_id = ? AND gone_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM _user_role WHERE user_id = _user.id)`, c.Subject).Scan(&number)
+		if got.Number == 0 || got.Number != number || got.Name != c.Name || !slices.Equal(got.Roles, c.Roles) || slices.Contains(here(), c.Subject) {
+			t.Errorf("%s on no list: %s, row %d, People %v", c.Subject, w.Body, number, here())
+		}
+	}
+
 	// llocal's look, which only reads, is never one of the app's people: not on a visit, which
 	// takes no turn at the writer, and not on llocal's call.
 	was = turns.Load()
@@ -152,7 +185,7 @@ func TestRolesAndPeople(t *testing.T) {
 	var gone bool
 	var in, users int
 	a.DB.QueryRow(`SELECT gone_at IS NOT NULL, (SELECT count(*) FROM _user_group), (SELECT count(*) FROM _user) FROM _group`).Scan(&gone, &in, &users)
-	if !gone || in != 0 || users != 4 {
+	if !gone || in != 0 || users != 5 {
 		t.Errorf("the group gone: %v, %d in it, %d people kept", gone, in, users)
 	}
 	// Rows never go, so the deal still points at Dana's.

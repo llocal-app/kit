@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"modernc.org/sqlite"
+	_ "modernc.org/sqlite"
 )
 
 // busyTimeout is how long a write waits for its turn before it fails.
@@ -138,7 +138,14 @@ func (c connector) Connect(context.Context) (driver.Conn, error) {
 	return &liteConn{conn.(sqliteConn), c.w, false}, nil
 }
 
-func (connector) Driver() driver.Driver { return &sqlite.Driver{} }
+func (connector) Driver() driver.Driver { return registered }
+
+// registered is modernc's driver named "sqlite", which carries the functions, collations and
+// hooks an app registers with sqlite.RegisterFunction and kin; a new sqlite.Driver has none.
+var registered = func() driver.Driver {
+	db, _ := sql.Open("sqlite", "")
+	return db.Driver()
+}()
 
 type sqliteConn interface {
 	driver.Conn

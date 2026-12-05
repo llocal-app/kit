@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -74,6 +76,50 @@ type Role struct {
 // Door is where a standard app answers people's AI agents: the kit serves its tools there,
 // as MCP.
 const Door = "/_mcp"
+
+// hole is a name in a route's path, like {id} or {id:[0-9]+}.
+var hole = regexp.MustCompile(`\{([^}:]+)[^}]*\}`)
+
+// Holes are the names in a route's path, in order.
+func Holes(pattern string) []string {
+	var names []string
+	for _, h := range hole.FindAllStringSubmatch(pattern, -1) {
+		names = append(names, h[1])
+	}
+	return names
+}
+
+// Fill is the path a tool's call is a request to: its route's path, like /api/items/{id},
+// with each name's argument in its place, escaped as one segment, and the arguments it
+// didn't use. missing names a name whose argument isn't text, a number, true or false, or
+// is empty. The kit routes the call to this path, and llocal checks the person against it,
+// so the two are one.
+func Fill(pattern string, args map[string]any) (path string, rest map[string]any, missing string) {
+	rest = maps.Clone(args)
+	if rest == nil {
+		rest = map[string]any{}
+	}
+	path = hole.ReplaceAllStringFunc(pattern, func(h string) string {
+		name := hole.FindStringSubmatch(h)[1]
+		v := Plain(rest[name])
+		delete(rest, name)
+		if v == "" {
+			missing = name
+		}
+		return url.PathEscape(v)
+	})
+	return path, rest, missing
+}
+
+// Plain is an argument as a path or a query string carries it: a string, a number, true or
+// false. Anything else is "".
+func Plain(v any) string {
+	switch v.(type) {
+	case string, json.Number, bool:
+		return fmt.Sprint(v)
+	}
+	return ""
+}
 
 type Schedule struct {
 	Path string `json:"path"`

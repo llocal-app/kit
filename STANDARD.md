@@ -210,7 +210,9 @@ func listOrders(app *kit.App) http.HandlerFunc {
 - `app.DB` is the SQLite database (WAL, foreign keys on, `synchronous` NORMAL, at most six
   connections; a new file is made with `auto_vacuum` INCREMENTAL). Writes take turns at its
   one writer, in the order they came, and reads go on beside them. Use `?` placeholders.
-  SQLite's temporary files go to `$LLOCAL_DATA/tmp`, emptied at each start.
+  SQLite's temporary files go to `$LLOCAL_DATA/tmp`, emptied at each start. Functions
+  registered with modernc's `sqlite.RegisterFunction` (and kin) before `kit.New()` reach
+  `app.DB`.
 - A migration runs with foreign keys off, so it can rebuild a table that others point at,
   and the kit then checks the whole file for rows that point at nothing. A first comment
   line can say otherwise: `-- kit: foreign_keys=on` runs it with them on (a delete cascades
@@ -244,7 +246,10 @@ func listOrders(app *kit.App) http.HandlerFunc {
   at a person with `INTEGER REFERENCES _user(id)` and joins `_user` for the name. A row is
   never removed: someone who may no longer open the app keeps theirs with `gone_at` set,
   and someone whose llocal account was deleted keeps their id with the name and email
-  blank. Read these tables; never write them.
+  blank. Only llocal's list of who may open the app makes someone one of `app.People`: a
+  signed-in visitor it doesn't name, like someone on a page open to the public, still has a
+  `Number` and their identity's roles in `kit.CurrentUser(r)`, with a row that stays gone
+  until a list names them. Read these tables; never write them.
 - `app.Tool("POST /api/orders", kit.Tool{...})` gives a route to people's AI agents as a
   tool ("Tools for AI agents").
 - A schedule's route goes behind `app.Scheduled`, which answers 403 to everything but
@@ -286,6 +291,8 @@ which page. The app never sees a password.
 - **The front end:** `GET /_llocal/me` answers
   `{"id", "email", "name", "groups", "company", "guest", "owner", "roles"}`. "Sign out" is a link to
   `/_llocal/logout`.
+- **The app's page on llocal:** a link to `/_llocal/app?tab=people` takes an owner to the
+  app's People tab on llocal, where they give people its roles (`/_llocal/app` to its page).
 - **llocal's account button:** on llocal, each page a signed-in person opens gets a small
   button in its bottom-left corner that says who is signed in and signs them out. Keep that
   corner clear of fixed controls. The app's owner can turn the button off in the app's
@@ -484,6 +491,11 @@ func deleteOrder(app *kit.App) http.HandlerFunc {
   middleware and the same checks as a request from their browser. `kit.CurrentUser(r)` is
   that person, with `Agent` the name of their AI connection. So a tool needs no checks of
   its own and can do nothing the person can't; and with nobody signed in, there is no call.
+- **The rules on pages bind a tool.** The door names each tool's route in `tools/list`, in
+  the tool's `_meta` under `app.llocal/route`, and before llocal sends a call it checks the
+  person against the path the call will reach, its arguments filled in: a tool on
+  `/api/payroll/{id}` opens only for someone the rules let open `/api/payroll/7`. An
+  argument that fills a path is a single segment, never a `/`.
 - **Arguments** are `Input`'s fields, named by their `json` tags, each told to the model by
   a `jsonschema:"..."` tag. A field that is a pointer or has `omitempty` may be left out;
   the others are required. They reach the route as a browser would send them: those the
@@ -558,6 +570,9 @@ call. What a door does:
 - The person is in the headers llocal adds to every request ("Who is signed in"), and
   `X-LLocal-Agent` names their AI connection. A tool does what that person may do in the
   app, and no more.
+- llocal can't see which routes a kept app's tools reach, so it checks the person against
+  the door's own path, and a rule on one of the app's pages doesn't bind a tool: each tool
+  checks who may, as its routes do.
 - What an agent can put right is a result with `isError: true` and a sentence that says how.
   An answer is 32 KB at most.
 

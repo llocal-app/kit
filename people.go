@@ -48,7 +48,7 @@ CREATE INDEX IF NOT EXISTS _user_group_group ON _user_group (group_id, user_id);
 
 // peopleProbes are the kit's writes to its people tables, which compile only against its own.
 var peopleProbes = []string{
-	`INSERT INTO _user (llocal_id, name, email, is_owner) VALUES ('', '', '', 0)
+	`INSERT INTO _user (llocal_id, name, email, is_owner, gone_at) VALUES ('', '', '', 0, NULL)
 	   ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, gone_at = NULL RETURNING id`,
 	`INSERT INTO _user_role (user_id, role) VALUES (0, '')`,
 	`INSERT INTO _group (llocal_id, name) VALUES ('', '') ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, gone_at = NULL`,
@@ -115,6 +115,9 @@ func (a *App) People(ctx context.Context) ([]Person, error) {
 // ownership and roles, when the identity says otherwise than the row: so a request writes
 // only on a person's first visit or after a change at llocal. An agent's call is recorded at
 // the door, before a tool that reads runs. llocal's look is nobody here, with no number.
+// Only llocal's list says who is here: someone it hasn't named, like a visitor signed in to
+// llocal on a page open to anyone, gets a row to point at that is gone, with no roles in
+// _user_role, until a list names them.
 func (a *App) know(r *http.Request, u *User) error {
 	if u.ID == identity.LookSubject {
 		return nil
@@ -129,7 +132,15 @@ func (a *App) know(r *http.Request, u *User) error {
 	}
 	held := slices.Sorted(slices.Values(u.Roles))
 	want, _ := json.Marshal(append([]string{}, held...))
-	if err == nil && name == u.Name && email == u.Email && owner == u.Owner && !gone && roles == string(want) {
+	if err == sql.ErrNoRows || gone {
+		if err == nil && name == u.Name && email == u.Email && owner == u.Owner {
+			return nil
+		}
+		return a.DB.QueryRowContext(r.Context(), `INSERT INTO _user (llocal_id, name, email, is_owner, gone_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+			ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, email = excluded.email, is_owner = excluded.is_owner RETURNING id`,
+			u.ID, u.Name, u.Email, u.Owner).Scan(&u.Number)
+	}
+	if name == u.Name && email == u.Email && owner == u.Owner && roles == string(want) {
 		return nil
 	}
 	tx, err := a.DB.BeginTx(r.Context(), nil)
@@ -143,12 +154,12 @@ func (a *App) know(r *http.Request, u *User) error {
 	return tx.Commit()
 }
 
-// upsertPerson records a person here with their roles, and with their groups unless groups is
+// upsertPerson records a person with their roles, and with their groups unless groups is
 // nil, and answers their number.
 func upsertPerson(ctx context.Context, tx *sql.Tx, id, name, email string, owner bool, roles, groups []string) (int64, error) {
 	var n int64
 	err := tx.QueryRowContext(ctx, `INSERT INTO _user (llocal_id, name, email, is_owner) VALUES (?, ?, ?, ?)
-		ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, email = excluded.email, is_owner = excluded.is_owner, gone_at = NULL
+		ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, email = excluded.email, is_owner = excluded.is_owner
 		RETURNING id`, id, name, email, owner).Scan(&n)
 	if err != nil {
 		return 0, err
@@ -255,6 +266,7 @@ func (a *App) apply(ctx context.Context, in roster) error {
 		sql  string
 		args []any
 	}{
+		{`UPDATE _user SET gone_at = NULL WHERE gone_at IS NOT NULL AND llocal_id IN (SELECT value FROM json_each(?))`, []any{string(p)}},
 		{`UPDATE _group SET gone_at = ? WHERE gone_at IS NULL AND llocal_id NOT IN (SELECT value FROM json_each(?))`, []any{now, string(g)}},
 		{`DELETE FROM _user_group WHERE group_id IN (SELECT id FROM _group WHERE gone_at IS NOT NULL)`, nil},
 		{`UPDATE _user SET gone_at = ? WHERE gone_at IS NULL AND llocal_id NOT IN (SELECT value FROM json_each(?))`, []any{now, string(p)}},

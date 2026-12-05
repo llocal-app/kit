@@ -2,13 +2,53 @@ package kit
 
 import (
 	"context"
+	"crypto/ed25519"
 	"database/sql"
+	"database/sql/driver"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
+
+	"llocal.app/kit/identity"
 )
+
+// A function the app registers with modernc before kit.New runs in app.DB's reads and writes.
+func TestRegisteredFunction(t *testing.T) {
+	sqlite.MustRegisterDeterministicScalarFunction("shout", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		return strings.ToUpper(args[0].(string)), nil
+	})
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "db/migrations"), 0o755)
+	os.WriteFile(filepath.Join(dir, "llocal.json"), []byte(`{"shape": "standard", "base": "go", "start": "./server", "port": 8080}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "db/migrations/001_init.sql"), []byte("CREATE TABLE notes (body TEXT);"), 0o644)
+	pub, _, _ := ed25519.GenerateKey(nil)
+	t.Chdir(dir)
+	t.Setenv("PORT", "8080")
+	t.Setenv("LLOCAL_URL", "https://notes.acme.llocal.app")
+	t.Setenv("LLOCAL_JWKS", string(identity.Keys{"k": pub}.JWKS()))
+	t.Setenv("LLOCAL_DATA", filepath.Join(dir, "data"))
+	a, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.DB.Close()
+	if _, err := a.DB.Exec(`INSERT INTO notes VALUES (shout('hi'))`); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := a.DB.QueryRow(`SELECT shout(body || ' there') FROM notes`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "HI THERE" {
+		t.Errorf("got %q", got)
+	}
+}
 
 // A hundred requests at once, reading, writing, writing with RETURNING, through a prepared
 // statement and in transactions, as a busy app's are: none may wait out the busy timeout,
