@@ -109,3 +109,58 @@ func TestParseJWKSRejects(t *testing.T) {
 		}
 	}
 }
+
+// The people call's token opens only its app, for the body it was signed for, and passes for
+// neither of the other kinds.
+func TestVerifyPeople(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	keys := Keys{"k1": pub}
+	now := time.Unix(1_800_000_000, 0)
+	body := []byte(`{"people":[]}`)
+	good := SignPeople("k1", key, People{Audience: "inventory.acme.llocal.app", Digest: Digest(body), IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()})
+	if err := VerifyPeople(keys, good, "inventory.acme.llocal.app", body, now); err != nil {
+		t.Fatalf("valid token: %v", err)
+	}
+	schedule := SignSchedule("k1", key, Schedule{Audience: "inventory.acme.llocal.app", Path: PeoplePath, Expires: now.Add(time.Minute).Unix()})
+	for name, tc := range map[string]struct {
+		token, aud, body string
+		at               time.Time
+		want             string
+	}{
+		"other app":    {good, "payroll.acme.llocal.app", string(body), now, "is for"},
+		"other body":   {good, "inventory.acme.llocal.app", `{"people":[{"id":"u_1"}]}`, now, "another body"},
+		"expired":      {good, "inventory.acme.llocal.app", string(body), now.Add(time.Minute), "expired"},
+		"a schedule's": {schedule, "inventory.acme.llocal.app", string(body), now, "not a"},
+	} {
+		if err := VerifyPeople(keys, tc.token, tc.aud, []byte(tc.body), tc.at); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+	if _, err := Verify(keys, good, "inventory.acme.llocal.app", now); err == nil {
+		t.Error("the people call's token passed for a person")
+	}
+}
+
+func TestRoles(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	now := time.Unix(1_800_000_000, 0)
+	c, err := Verify(Keys{"k": pub}, Sign("k", key, Claims{Subject: "u_1", Audience: "a", Expires: now.Add(time.Minute).Unix(), Roles: []string{"Sales", "Manager"}}), "a", now)
+	if err != nil || strings.Join(c.Roles, ",") != "Sales,Manager" {
+		t.Fatalf("roles = %v, %v", c.Roles, err)
+	}
+	if p := strings.Split(Sign("k", key, Claims{Subject: "u_1"}), ".")[1]; strings.Contains(string(must(b64.DecodeString(p))), "roles") {
+		t.Error("a token for an app with no roles names roles")
+	}
+	h := http.Header{}
+	Set(h, "k", key, Claims{Subject: "u_1", Roles: []string{"Sales", "Manager"}})
+	if h.Get("X-LLocal-Roles") != "Sales,Manager" {
+		t.Errorf("headers = %v", h)
+	}
+}
+
+func must(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
+}

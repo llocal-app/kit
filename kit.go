@@ -1,8 +1,8 @@
 // Package kit is the standard shape of an app hosted on llocal: settings from the
 // environment, SQLite at $LLOCAL_DATA/app.db with migrations from db/migrations, files
 // under $LLOCAL_DATA/files, the front end from llocal.json's static folder, /healthz,
-// who is signed in from the gateway's identity token, and the app's tools for people's AI
-// agents at /_mcp. See STANDARD.md.
+// who is signed in from the gateway's identity token, with the roles they hold, everyone who
+// may open the app, and the app's tools for people's AI agents at /_mcp. See STANDARD.md.
 package kit
 
 import (
@@ -50,9 +50,12 @@ type App struct {
 }
 
 // User is the person signed in, as the gateway vouches for them. ID is stable and never
-// reused; email can change, so key data on ID.
+// reused; email can change, so key data on ID, or on Number.
 type User struct {
-	ID      string   `json:"id"`
+	ID string `json:"id"`
+	// Number is their id in the app's _user table, which the app's rows point at: 0 only for
+	// llocal's look (identity.LookSubject), which only reads.
+	Number  int64    `json:"number"`
 	Email   string   `json:"email"`
 	Name    string   `json:"name"`
 	Groups  []string `json:"groups"`
@@ -63,6 +66,8 @@ type User struct {
 	// Agent is the name of the person's AI connection when the request is a tool an agent
 	// called for them, and "" when it came from their browser.
 	Agent string `json:"agent"`
+	// Roles are the names of llocal.json's roles the person holds (Has).
+	Roles []string `json:"roles"`
 }
 
 type userKey struct{}
@@ -96,6 +101,9 @@ func open() (*App, error) {
 		return nil, fmt.Errorf("LLOCAL_JWKS: %w", err)
 	}
 	data := os.Getenv("LLOCAL_DATA")
+	if err := tmpDir(data); err != nil {
+		return nil, err
+	}
 	filesDir := filepath.Join(data, "files")
 	if err := os.MkdirAll(filesDir, 0o755); err != nil {
 		return nil, err
@@ -127,7 +135,7 @@ func open() (*App, error) {
 		wrote:    make(chan struct{}, 1),
 		tools:    []*tool{},
 	}
-	a.Use(middleware.Recoverer, logErrors, a.identify, a.door, a.noteWrites)
+	a.Use(middleware.Recoverer, logErrors, a.roster, a.identify, a.door, a.noteWrites)
 	return a, nil
 }
 
@@ -228,7 +236,12 @@ func (a *App) identify(next http.Handler) http.Handler {
 			http.Error(w, "identity: "+err.Error(), http.StatusUnauthorized)
 			return
 		}
-		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest, Owner: c.Owner, Agent: c.Agent}
+		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest, Owner: c.Owner, Agent: c.Agent,
+			Roles: append([]string{}, c.Roles...)}
+		if err := a.know(r, u); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 	})
 }

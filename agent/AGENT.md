@@ -121,9 +121,11 @@ becomes a route llocal calls on a timetable, behind `app.Scheduled` so nobody el
 Turn each rule the old database enforced (row-level security, Firebase rules) and each the
 old server checked into a check in the server, and list them in plain words for the person
 to confirm. Keep every route the old server had: the checker fails one that is gone. The
-app's own roles (admin, superuser, staff) become llocal groups, and its screens for managing
-people (sign-up, passwords, an admin's list of accounts) go, since llocal does that: tell the
-person which screens went and which group now decides what ("Who may do what"). A route the
+app's screens for managing people (sign-up, passwords, invitations, an admin's list of
+accounts, giving out roles) go, since llocal does that, for every app in one place: its own
+roles (admin, superuser, staff) become `roles` in `llocal.json`, checked with `kit.CurrentUser(r).Has`, and everyone who may open it is
+`app.People`. Tell the person which screens went, which roles the app declares, and that they
+give them out on the app's People tab ("Who may do what"). A route the
 person agreed should go gets `"removed": "<why>"` in `survey.json`.
 
 What a person can do in the app, their AI agent should be able to do through a tool (rule

@@ -19,7 +19,8 @@ A hosted app is:
   when porting it would be a big rewrite;
 - one SQLite file at `$LLOCAL_DATA/app.db`, and uploaded files under `$LLOCAL_DATA/files`
   (`$LLOCAL_DATA` is `/data` on llocal);
-- no login of its own: llocal signs people in and tells the app who is there;
+- no login, people or roles of its own: llocal signs people in, tells the app who is there
+  and which of its roles they hold, and tells it everyone who may open it;
 - `llocal.json` at the root, saying how to build it, start it and what it needs.
 
 There are three shapes, named in `llocal.json`:
@@ -93,6 +94,11 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
     model reads, and the arguments it takes. A tool is its route, called as the person the
     agent works for, so it does what that person may do and no more. A tool that reads is a
     `GET` and never writes. See "Tools for AI agents".
+13. **No people screen, invitations or roles screen of its own.** llocal keeps the people
+    who may open the app, their groups and who holds which role, in one place for every
+    app. The app declares the roles it understands in `llocal.json` and asks the kit
+    (`kit.CurrentUser(r).Has("Sales")`, `app.People`); a kept app reads the headers. Delete
+    the old app's screens for inviting, removing or promoting people ("Who may do what").
 
 ## llocal.json
 
@@ -110,7 +116,11 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
   "services": ["stripe"],
   "schedules": [{ "path": "/api/tasks/send-reminders", "cron": "0 7 * * 1-5" }],
   "machine_paths": ["/api/webhooks/stripe"],
-  "public_paths": ["/help", "/api/forms"]
+  "public_paths": ["/help", "/api/forms"],
+  "roles": [
+    { "name": "Sales", "title": "Sales rep", "about": "Works their own leads and deals", "default": true },
+    { "name": "Manager", "title": "Sales manager", "about": "Sees every deal and changes the pipeline" }
+  ]
 }
 ```
 
@@ -131,6 +141,7 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
 | `schedules` | `{ "path", "cron" }`: llocal sends a `POST` to the path on a five-field cron timetable (numbers only) in the app's time zone, with no one signed in and a token that says it is llocal's call to that path. |
 | `machine_paths` | paths machines may call with an access key, like webhooks. A path also covers the paths below it. |
 | `public_paths` | paths the app is built to open to anyone, with no sign-in, like `/help` or `/hooks/slack`. A path also covers the paths below it. A suggestion, never a grant: llocal shows them to the app's owner once at Go live, and they open only once the owner confirms. Not `/` (that is the owner's choice of who gets in), nothing under `/_llocal/`, and not the app's door for AI agents (`/_mcp`, or `mcp`). |
+| `roles` | what a person may be in the app, each `{ "name", "title", "about", "default" }`: `name` is what the identity carries and the server checks, a word like `Sales`; `title` is its name for people; `about`, a line on what it is for. At most one is the `default`, which a person given none holds. llocal gives roles out on the app's People tab, to a person or a group, and they add up; the app's owner and co-owners hold every one. Not for a static app. An app with no `roles` has none, and is told none. |
 | `mcp` | a kept app's own MCP path, like `/mcp`, where it answers people's AI agents ("Tools for AI agents"). A kit app leaves it out: the kit answers at `/_mcp`. |
 
 Commands run with `/bin/sh -c` in the app's root folder. The full schema is
@@ -196,8 +207,15 @@ func listOrders(app *kit.App) http.HandlerFunc {
 - `kit.New()` stops the app with a plain message if anything is missing or a migration fails.
 - `app` is a chi router: `app.Get`, `app.Post`, `app.Route`, `app.Use` (call `Use` before
   adding routes).
-- `app.DB` is the SQLite database (WAL, foreign keys on). Writes take turns at its one
-  writer, in the order they came, and reads go on beside them. Use `?` placeholders.
+- `app.DB` is the SQLite database (WAL, foreign keys on, `synchronous` NORMAL, at most six
+  connections; a new file is made with `auto_vacuum` INCREMENTAL). Writes take turns at its
+  one writer, in the order they came, and reads go on beside them. Use `?` placeholders.
+  SQLite's temporary files go to `$LLOCAL_DATA/tmp`, emptied at each start.
+- A migration runs with foreign keys off, so it can rebuild a table that others point at,
+  and the kit then checks the whole file for rows that point at nothing. A first comment
+  line can say otherwise: `-- kit: foreign_keys=on` runs it with them on (a delete cascades
+  as it says) and checks nothing after; `-- kit: foreign_key_check=deal,note` checks only
+  those tables after it, which a large file needs: the whole check reads every row.
 - A route that answers 500 or more is logged with the first line it wrote, so use
   `http.Error(w, err.Error(), http.StatusInternalServerError)` for what fails.
 - `app.Files` is an `*os.Root` at `$LLOCAL_DATA/files`: names cannot escape it.
@@ -209,12 +227,24 @@ func listOrders(app *kit.App) http.HandlerFunc {
   the query is where the route checks the person may see it. Photos show in the page,
   anything else downloads, never as a page of the app's own. A file `SaveFile` made goes once
   no value in the database names it, so a route never removes one.
-- `kit.CurrentUser(r)` is the person signed in: `ID`, `Email`, `Name`, `Groups`, `Company`,
-  `Guest`, `Owner` (the app's owner or one of its co-owners on llocal, who may run it: no
-  group needs setting up for that) and `Agent` (the name of their AI connection when the
-  request is a tool an agent called for them, `""` from their browser). It is nil on machine
-  paths and scheduled calls, and on a page open to the public when the visitor is not signed
-  in.
+- `kit.CurrentUser(r)` is the person signed in: `ID`, `Number` (their id in the kit's
+  `_user` table, below), `Email`, `Name`, `Groups`, `Company`, `Guest`, `Owner` (the app's
+  owner or one of its co-owners on llocal, who may run it: no group needs setting up for
+  that), `Roles` (the `llocal.json` roles they hold: every one for an owner, the default for
+  someone given none) and `Agent` (the name of their AI connection when the request is a
+  tool an agent called for them, `""` from their browser). `kit.CurrentUser(r).Has("Manager")`
+  asks for a role. It is nil on machine paths and scheduled calls, and on a page open to the
+  public when the visitor is not signed in.
+- `app.People(ctx)` is everyone who may open the app, visited or not, by name: each a
+  `kit.Person` with `Number`, `ID`, `Name`, `Email`, `Owner`, `Roles`, `Groups` and `Has`, to
+  pick from (an assignee, a record's owner) or to find who holds a role. The kit keeps them
+  in the app's database, in tables it owns and llocal fills: `_user` (`id`, `llocal_id`,
+  `name`, `email`, `is_owner`, `gone_at`), `_user_role` (`user_id`, `role`), `_group` (`id`,
+  `llocal_id`, `name`, `gone_at`) and `_user_group` (`user_id`, `group_id`). A record points
+  at a person with `INTEGER REFERENCES _user(id)` and joins `_user` for the name. A row is
+  never removed: someone who may no longer open the app keeps theirs with `gone_at` set,
+  and someone whose llocal account was deleted keeps their id with the name and email
+  blank. Read these tables; never write them.
 - `app.Tool("POST /api/orders", kit.Tool{...})` gives a route to people's AI agents as a
   tool ("Tools for AI agents").
 - A schedule's route goes behind `app.Scheduled`, which answers 403 to everything but
@@ -242,16 +272,19 @@ which page. The app never sees a password.
   - `X-LLocal-Owner`: `true` for the app's owner and co-owners, and not sent for anyone else.
   - `X-LLocal-Agent`: only on a tool an AI agent called for the person, the name of their AI
     connection, percent-encoded.
+  - `X-LLocal-Roles`: the `llocal.json` roles the person holds, comma-separated, and not
+    sent for someone who holds none.
   - `X-LLocal-Identity`: the same facts as a signed token (an EdDSA JWT, keys in
     `$LLOCAL_JWKS`; its claims are `sub`, `email`, `name`, `groups`, `company`, `guest`,
-    `owner` and, on an agent's call, `agent`), for apps that want to check it themselves.
+    `owner`, `roles` for someone who holds one and, on an agent's call, `agent`), for apps
+    that want to check it themselves.
   - `X-LLocal-Schedule`: on llocal's scheduled calls only, which have no person, a signed
     token (an EdDSA JWT whose header's `typ` is `llocal-schedule+jwt`, keys in
     `$LLOCAL_JWKS`) with the app's host name in `aud`, the path called in `path`, and `exp`,
     a minute on. A schedule's route checks its signature and these, and refuses a call
     without it.
 - **The front end:** `GET /_llocal/me` answers
-  `{"id", "email", "name", "groups", "company", "guest", "owner"}`. "Sign out" is a link to
+  `{"id", "email", "name", "groups", "company", "guest", "owner", "roles"}`. "Sign out" is a link to
   `/_llocal/logout`.
 - **llocal's account button:** on llocal, each page a signed-in person opens gets a small
   button in its bottom-left corner that says who is signed in and signs them out. Keep that
@@ -327,6 +360,11 @@ func userID(r *http.Request, db *sql.DB) (string, error) {
 A new person's id is their llocal id here, since the ids are text. Where the old ids are
 numbers (`INTEGER PRIMARY KEY`), leave `id` out of the `INSERT` and SQLite gives the next one.
 
+- **Everyone who may open the app:** llocal sends a kit app a signed `POST` to
+  `/_llocal/people` after it starts and after any change: each person's id, name, email,
+  whether they own it, their roles and their groups. The kit takes it (`app.People`); a kept
+  app gets none.
+
 ### Who may do what
 
 Rules the old database enforced (Supabase or Postgres row-level security, Firebase rules),
@@ -336,15 +374,18 @@ that needs them. Write each one down in plain words for the builder to confirm, 
 invoices".
 
 The app's own roles (an `is_superuser` or `is_admin` column, a `role` field, an admin area)
-become llocal groups. A company keeps its groups on llocal, and the app reads the person's
-from `kit.CurrentUser(r).Groups` (`X-LLocal-Groups` in a kept app):
+become `roles` in `llocal.json`. llocal gives them out on the app's People tab, to people and
+to groups (a company that syncs its directory decides there who is what), and the app reads
+the person's with `kit.CurrentUser(r).Has` (`X-LLocal-Roles` in a kept app):
 
-1. Ask the person which group has each role, like `admins` for the old superuser.
-2. Check the group in the server, on every route the role opened, where the role was
+1. Name each role in `llocal.json`, like `Admin` for the old superuser, with a title and a
+   line on what it is for. If one is what everyone was before (a plain user), make it the
+   `default`.
+2. Check the role in the server, on every route the role opened, where the role was
    checked:
 
    ```go
-   func isAdmin(r *http.Request) bool { return slices.Contains(kit.CurrentUser(r).Groups, "admins") }
+   func isAdmin(r *http.Request) bool { return kit.CurrentUser(r).Has("Admin") }
    ```
 
    ```go
@@ -357,11 +398,12 @@ from `kit.CurrentUser(r).Groups` (`X-LLocal-Groups` in a kept app):
    ```
 
 3. Keep the role's screens and routes that are about the app's own data (every item, the
-   reports). Remove only those about logins: creating people, setting passwords, a list of
-   accounts to manage. llocal does those. A page only a group should open can also be locked
-   on llocal for that group.
+   reports). Remove those about logins and people: creating people, setting passwords,
+   inviting, a list of accounts to manage, giving out roles. llocal does those. A page only a
+   group should open can also be locked on llocal for that group.
 4. Leave the old role column in its table, for the data copy; the server stops reading it.
-5. Tell the person which group has each role now, and which screens went.
+5. Tell the person the roles the app declares, that they give them out on the app's People
+   tab, and which screens went.
 
 ## Tools for AI agents
 
@@ -862,6 +904,8 @@ This app runs on llocal in its standard shape; keep it that way (llocal.app/agen
 - Schema changes are new numbered files in db/migrations. Never edit one that has run.
 - No login code: llocal signs people in. Who is signed in: kit.CurrentUser(r) on the
   server, /_llocal/me in the browser. Key data on the llocal id, never on email.
+- No people, invitations or roles screen: roles are "roles" in llocal.json, checked with
+  kit.CurrentUser(r).Has; everyone who may open the app is app.People.
 - A request that only reads never writes to the database: record a person on their first
   visit only.
 - What a person can do in the app, their AI agent can do through a tool: a route that takes

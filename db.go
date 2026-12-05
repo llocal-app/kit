@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -20,19 +21,47 @@ import (
 // busyTimeout is how long a write waits for its turn before it fails.
 var busyTimeout = 5 * time.Second
 
+// pragmas are every connection's settings. auto_vacuum comes first: it takes only in a file
+// with no tables yet, and then lets the file give back the pages its deletes free
+// (PRAGMA incremental_vacuum); in an older file it changes nothing.
+var pragmas = []string{
+	"auto_vacuum(INCREMENTAL)",
+	"journal_mode(WAL)",
+	"synchronous(NORMAL)",
+	"journal_size_limit(67108864)",
+	"foreign_keys(1)",
+	fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()),
+	"secure_delete(FAST)",
+	"cache_size(-8000)",
+}
+
+// maxConns is the most connections the database has open at once: one writes, the rest read.
+const maxConns = 6
+
 func openDB(path string) (*sql.DB, error) {
-	q := url.Values{}
-	q.Add("_pragma", "journal_mode(WAL)")
-	q.Add("_pragma", "foreign_keys(1)")
-	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
+	q := url.Values{"_pragma": pragmas}
 	// Write transactions take the lock at BEGIN, so concurrent writers wait out busy_timeout
 	// instead of failing with SQLITE_BUSY when a read lock can't be upgraded.
 	q.Add("_txlock", "immediate")
 	db := sql.OpenDB(connector{path + "?" + q.Encode(), make(writer, 1)})
+	db.SetMaxOpenConns(maxConns)
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	return db, nil
+}
+
+// tmpDir makes SQLite's own temporary files (a big sort, an index being made) go to an empty
+// folder under data, which has the app's disk, rather than /tmp, which is small.
+func tmpDir(data string) error {
+	dir := filepath.Join(data, "tmp")
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Setenv("SQLITE_TMPDIR", dir)
 }
 
 // writer lets one write at a time reach SQLite, in the order they came. SQLite allows one
@@ -232,7 +261,13 @@ func (r liteRows) Close() error {
 	return r.Rows.Close()
 }
 
-// migrate applies each .sql file in dir, in name order, once.
+// migrate makes the kit's tables, then applies each .sql file in dir, in name order, once.
+// A migration runs with foreign keys off, so it can rebuild a table others point at, and the
+// whole file is then checked for rows that point at nothing. Its first lines can say
+// otherwise:
+//
+//	-- kit: foreign_keys=on                  runs it with them on, and checks nothing after it
+//	-- kit: foreign_key_check=account,person checks only these tables after it
 func migrate(db *sql.DB, dir string) error {
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
@@ -247,12 +282,21 @@ func migrate(db *sql.DB, dir string) error {
 	if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY)"); err != nil {
 		return err
 	}
+	if _, err := conn.ExecContext(ctx, peopleTables); err != nil {
+		return err
+	}
+	// An app's own table of one of these names would take the kit's writes: compile them.
+	for _, probe := range peopleProbes {
+		if _, err := conn.ExecContext(ctx, "EXPLAIN "+probe); err != nil {
+			return fmt.Errorf("the app has a table of its own named like the kit's (%v): the kit keeps the people who may open the app in _user, _user_role, _group and _user_group, so rename the app's table in a migration", err)
+		}
+	}
 	names, err := filepath.Glob(filepath.Join(dir, "*.sql"))
 	if err != nil {
 		return err
 	}
 	slices.Sort(names)
-	applied := false
+	applied, whole, tables := false, false, []string{}
 	for _, file := range names {
 		name := filepath.Base(file)
 		var done int
@@ -266,12 +310,24 @@ func migrate(db *sql.DB, dir string) error {
 		if err != nil {
 			return err
 		}
+		on, check, err := directives(string(body))
+		if err != nil {
+			return fmt.Errorf("migration %s: %w", name, err)
+		}
+		whole = whole || !on && check == nil
+		tables = append(tables, check...)
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA foreign_keys = %t", on)); err != nil {
+			return err
+		}
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 			tx.Rollback()
+			if kitTable.MatchString(err.Error()) {
+				return fmt.Errorf("migration %s: %w: the kit makes _user, _user_role, _group and _user_group itself, for the people who may open the app; name the app's table otherwise", name, err)
+			}
 			return fmt.Errorf("migration %s: %w", name, err)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO _migrations (name) VALUES (?)", name); err != nil {
@@ -284,9 +340,19 @@ func migrate(db *sql.DB, dir string) error {
 		applied = true
 	}
 	// Foreign keys are on at all other times, so only a migration can break a reference.
-	if applied {
+	var checks []string
+	switch {
+	case !applied:
+	case whole:
+		checks = []string{`SELECT "table" FROM pragma_foreign_key_check`}
+	default:
+		for _, t := range slices.Compact(slices.Sorted(slices.Values(tables))) {
+			checks = append(checks, `SELECT "table" FROM pragma_foreign_key_check(`+quote(t)+`)`)
+		}
+	}
+	for _, check := range checks {
 		var table string
-		err := conn.QueryRowContext(ctx, `SELECT "table" FROM pragma_foreign_key_check`).Scan(&table)
+		err := conn.QueryRowContext(ctx, check).Scan(&table)
 		if err == nil {
 			return fmt.Errorf("migrations left rows in %s that point at rows that do not exist", table)
 		}
@@ -297,3 +363,40 @@ func migrate(db *sql.DB, dir string) error {
 	_, err = conn.ExecContext(ctx, "PRAGMA foreign_keys = ON")
 	return err
 }
+
+// directives are what a migration's first comment lines ask of migrate: foreign keys on, or
+// the tables to check after it in place of the whole file.
+func directives(body string) (on bool, check []string, err error) {
+	for line := range strings.Lines(body) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, "--")
+		if !ok {
+			break
+		}
+		d, ok := strings.CutPrefix(strings.TrimSpace(rest), "kit:")
+		if !ok {
+			continue
+		}
+		key, value, _ := strings.Cut(strings.TrimSpace(d), "=")
+		switch {
+		case key == "foreign_keys" && value == "on":
+			on = true
+		case key == "foreign_key_check" && value != "":
+			for t := range strings.SplitSeq(value, ",") {
+				check = append(check, strings.TrimSpace(t))
+			}
+		default:
+			return false, nil, fmt.Errorf("%q: a migration's kit: line is foreign_keys=on or foreign_key_check=table,table", line)
+		}
+	}
+	if on && check != nil {
+		return false, nil, errors.New("foreign_keys=on checks nothing after it, so it takes no foreign_key_check")
+	}
+	return on, check, nil
+}
+
+// quote is s as an SQL string.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

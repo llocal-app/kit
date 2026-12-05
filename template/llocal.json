@@ -5,5 +5,9 @@
   "build": "cd web && npm run build && cd .. && go build -o server .",
   "start": "./server",
   "port": 8080,
-  "static": "web/dist/browser"
+  "static": "web/dist/browser",
+  "roles": [
+    { "name": "Editor", "title": "Editor", "about": "Adds, changes and deletes items", "default": true },
+    { "name": "Viewer", "title": "Viewer", "about": "Sees the items and changes nothing" }
+  ]
 }

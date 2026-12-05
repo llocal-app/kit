@@ -7,6 +7,8 @@ This app runs on llocal in its standard shape; keep it that way (https://llocal.
 - Schema changes are new numbered files in db/migrations. Never edit one that has run.
 - No login code: llocal signs people in. Who is signed in: kit.CurrentUser(r) on the server,
   /_llocal/me in the browser. Key data on the llocal id, never on email.
+- No people, invitations or roles screen: roles are "roles" in llocal.json, checked with
+  kit.CurrentUser(r).Has; everyone who may open the app is app.People.
 - A request that only reads never writes to the database: record a person on their first
   visit only.
 - What a person can do in the app, their AI agent can do through a tool: a route that takes

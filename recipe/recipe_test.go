@@ -20,6 +20,7 @@ func TestParse(t *testing.T) {
 		  "schedules": [{"path": "/tasks/nightly", "cron": "0 6 * * *"}], "machine_paths": ["/webhooks/stripe"], "mcp": "/mcp",
 		  "public_paths": ["/help", "/hooks/slack"]}`,
 		`{"shape": "static", "base": "static", "static": ".", "public_paths": ["/menu"]}`,
+		`{"shape": "standard", "base": "go", "start": "./server", "port": 1, "roles": [{"name": "Sales", "title": "Sales rep", "about": "Works leads", "default": true}, {"name": "Manager", "title": "Manager"}]}`,
 	} {
 		r, err := Parse([]byte(ok))
 		if err != nil {
@@ -50,6 +51,11 @@ func TestParse(t *testing.T) {
 		"under the app":        `{"shape": "static", "base": "static", "static": ".", "public_paths": ["/*"]}`,
 		"door for AI agents":   `{"shape": "standard", "base": "go", "start": "./server", "port": 1, "public_paths": ["/_MCP/"]}`,
 		"agents, /api/mcp":     `{"shape": "kept", "base": "node", "start": "x", "port": 1, "mcp": "/api/mcp", "public_paths": ["/api/*"]}`,
+		"no server to check":   `{"shape": "static", "base": "static", "static": ".", "roles": [{"name": "Sales", "title": "Sales"}]}`,
+		"must be a word":       `{"shape": "kept", "base": "node", "start": "x", "port": 1, "roles": [{"name": "Sales rep", "title": "Sales"}]}`,
+		"needs a title":        `{"shape": "kept", "base": "node", "start": "x", "port": 1, "roles": [{"name": "Sales", "title": " "}]}`,
+		"named twice":          `{"shape": "kept", "base": "node", "start": "x", "port": 1, "roles": [{"name": "Sales", "title": "A"}, {"name": "sales", "title": "B"}]}`,
+		"at most one role":     `{"shape": "kept", "base": "node", "start": "x", "port": 1, "roles": [{"name": "A", "title": "A", "default": true}, {"name": "B", "title": "B", "default": true}]}`,
 		"unknown field":        `{"shape": "static", "base": "static", "static": ".", "image": "ubuntu"}`,
 		"more than one":        `{"shape": "static", "base": "static", "static": "."} {}`,
 	} {

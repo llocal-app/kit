@@ -54,6 +54,21 @@ type Recipe struct {
 	PublicPaths   []string   `json:"public_paths,omitempty"`
 	// MCP is the path of a kept app's own door (DoorPath).
 	MCP string `json:"mcp,omitempty"`
+	// Roles are what a person may be in the app. llocal gives them out, and the identity
+	// carries the ones each person holds.
+	Roles []Role `json:"roles,omitempty"`
+}
+
+// Role is one thing a person may be in an app, like Sales or Manager.
+type Role struct {
+	// Name is what the identity carries and the app checks, like Sales.
+	Name string `json:"name"`
+	// Title is its name for people, like "Sales rep".
+	Title string `json:"title"`
+	// About is a line on what it is for.
+	About string `json:"about,omitempty"`
+	// Default: a person given no role holds this one. At most one role is.
+	Default bool `json:"default,omitempty"`
 }
 
 // Door is where a standard app answers people's AI agents: the kit serves its tools there,
@@ -70,6 +85,7 @@ var (
 	reserved       = []string{"PORT", "HOST", "TZ", "PATH", "HOME", "TMPDIR"}
 	envName        = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	cronField      = regexp.MustCompile(`^[0-9*,/-]+$`)
+	roleName       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,39}$`)
 )
 
 func Load(path string) (*Recipe, error) {
@@ -155,6 +171,25 @@ func (r *Recipe) validate() error {
 			return fmt.Errorf("machine path %q must start with /", p)
 		}
 	}
+	defaults := 0
+	for i, role := range r.Roles {
+		switch {
+		case r.Shape == "static":
+			return fmt.Errorf("a static app has no server to check a role: remove roles")
+		case !roleName.MatchString(role.Name):
+			return fmt.Errorf("role %q: its name must be a word of letters, digits, _ or -, like Sales, up to 40", role.Name)
+		case strings.TrimSpace(role.Title) == "":
+			return fmt.Errorf("role %q needs a title, its name for people, like \"Sales rep\"", role.Name)
+		case slices.ContainsFunc(r.Roles[:i], func(o Role) bool { return strings.EqualFold(o.Name, role.Name) }):
+			return fmt.Errorf("role %q is named twice", role.Name)
+		}
+		if role.Default {
+			defaults++
+		}
+	}
+	if defaults > 1 {
+		return fmt.Errorf("at most one role is the default, which a person given none holds")
+	}
 	door := strings.ToLower(r.DoorPath())
 	for _, p := range r.PublicPaths {
 		lp := strings.TrimRight(strings.ToLower(p), "/*")
@@ -189,6 +224,17 @@ func (r *Recipe) DoorPath() string {
 		return Door
 	}
 	return r.MCP
+}
+
+// RoleNames are the names of the app's roles, in order, and the default's, "" for none.
+func (r *Recipe) RoleNames() (names []string, def string) {
+	for _, role := range r.Roles {
+		names = append(names, role.Name)
+		if role.Default {
+			def = role.Name
+		}
+	}
+	return names, def
 }
 
 // PublicPrefix is the public prefix a setting's name starts with, like VITE_, which puts its

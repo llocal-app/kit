@@ -2,7 +2,8 @@
 
 A small app on llocal: an Angular front end, prerendered to plain files when it is built,
 served by one Go server on llocal's kit (`llocal.app/kit`), with one SQLite file. llocal
-signs people in and tells the app who they are. Keep it this shape, and make every screen
+signs people in, tells the app who they are and which of its roles they hold, and tells it
+everyone who may open it. Keep it this shape, and make every screen
 out of its design system: read DESIGN.md before you make or change a screen.
 
 ## Replacing the sample
@@ -19,9 +20,10 @@ the routes in `app.routes.ts`.
 
 - `api.go`: every endpoint (`app.Get`, `app.Post`, `app.Put`, `app.Patch`, `app.Delete`), and
   the only file that registers one, under `/api/`. The person is `kit.CurrentUser(r)` (`ID`,
-  `Email`, `Name`, `Groups`, `Owner`: the app's owner or a co-owner on llocal): key data on
-  `ID`, never the email. It is nil with no one signed
-  in, so every write is on `writes`, which answers 401 with a sentence; a schedule's route,
+  `Number`, `Email`, `Name`, `Groups`, `Owner`: the app's owner or a co-owner on llocal, and
+  `Roles`, asked with `Has`): key data on `ID` or `Number`, never the email. It is nil with
+  no one signed in, so every write is on `writes`, which answers 401 with a sentence, and 403
+  to someone who isn't an Editor; a schedule's route,
   which nobody signed in calls, is on `app.With(app.Scheduled)` instead, which lets only
   llocal's timetable call it.
   Answer 400 with a sentence a person can read (the screen shows it as it is), 403 when the
@@ -57,7 +59,7 @@ the routes in `app.routes.ts`.
   `input()`, `@if` and `@for`; services are `@Service()`; no NgModules, no zone.js.
 - `web/src/styles/` and `web/src/app/ui/` are the design system: use them, don't change them.
   The app's one colour is `--accent` in `web/src/styles.css`. `llocal.json`: change it only
-  to name a secret or a schedule. Keep `LLOCAL-KIT-LICENSE`.
+  to name a secret, a schedule or the app's roles. Keep `LLOCAL-KIT-LICENSE`.
 
 ## Records and their values
 
@@ -100,12 +102,18 @@ the routes in `app.routes.ts`.
 - Limits, the same in api.go and in the form: a name or title 1 to 200 characters; a short
   code or unit up to 50; a note up to 2,000; money and counts 0 to 1,000,000; a duration 1 to
   1,440 minutes.
-- People: llocal's groups are the app's roles, set by its owner on llocal: api.go checks
-  `slices.Contains(u.Groups, "managers")` and answers 403 "Only managers can ..". "Their own
-  only": a person reads, edits and deletes the records they added (`WHERE user_id = ?`), and
-  managers all of them. The app knows a person once they have used it: every write first
-  upserts them into a `people` table (id, name, email), read with `GET /api/people`; nobody
-  is a member before that. Never a screen to invite or remove people.
+- People and roles are llocal's. The app's roles are `roles` in `llocal.json`, each a
+  `name`, a `title`, an `about` line, and at most one the `default`, which a person given
+  none holds; the sample's are Editor (the default) and Viewer. Its owner gives them out on
+  llocal, to people and groups, and owners hold every one. api.go checks
+  `u.Has("Manager")` and answers 403 "Only a manager can ..". "Their own only": a person
+  reads, edits and deletes the records they added (`WHERE user_id = ?`, with `u.Number`), and
+  managers all of them. Everyone who may open the app is in the kit's `_user` table, visited
+  or not: a record points at a person with `INTEGER REFERENCES _user(id)` and a read joins
+  `_user` for the name; `app.People(ctx)` lists them to pick from, each with `Has`. A person
+  who may no longer open the app keeps their row, with `gone_at` set; leave them out of
+  pickers. Never a people table of the app's own, and never a screen to invite or remove
+  people or to give out roles.
 
 ## The design, in short
 
@@ -133,6 +141,7 @@ DESIGN.md has the rest, with the code for each pattern. Its rules:
 ## Never
 
 - A login, sign-up, password or session of its own. Sign out is a link to `/_llocal/logout`.
+- A people screen, an invitation, or a screen for roles: llocal has them, for every app.
 - Another database, or a file anywhere but `$LLOCAL_DATA`. A photo or file people add is
   stored by `app.SaveFile` and sent by `app.ServeFile` (DESIGN.md, "Photos and files").
 - A Node server, rendering on a server while the app runs, or hydration: `"/"` is
@@ -153,6 +162,6 @@ once first: `go mod tidy` (a copy of the kit's template, which has no `go.mod`, 
 
 ```bash
 (cd web && npm ci)
-go run llocal.app/kit/cmd/llocal-dev@latest     # builds it, and serves it signed in as a test person
+go run llocal.app/kit/cmd/llocal-dev@latest     # builds it, and serves it signed in as a test person (-people people.json: several, with roles)
 go run llocal.app/kit/cmd/llocal-check@latest . # what llocal checks before each version starts
 ```

@@ -63,8 +63,8 @@ func routes(app *kit.App, live *hub) {
 	app.Get("/api/items/{id}/photo/{name}", itemPhoto(app))
 	app.Get("/api/item-files", listItemFiles(app))
 	app.Get("/api/item-files/{id}/{name}", itemFileContent(app))
-	// Every write is by someone signed in.
-	writes := app.With(signedIn)
+	// Every write is by an Editor, one of the roles in llocal.json.
+	writes := app.With(editors)
 	writes.Post("/api/items", addItem(app, live))
 	writes.Patch("/api/items/{id}", updateItem(app, live))
 	writes.Delete("/api/items/{id}", deleteItem(app, live))
@@ -116,15 +116,20 @@ func tools(app *kit.App) {
 		Description: "Deletes a file from its item for good.", Input: byID{}})
 }
 
-// signedIn answers 401 to a write with no one signed in, as from a page open to the public:
-// kit.CurrentUser(r) is never nil in a write.
-func signedIn(next http.Handler) http.Handler {
+// editors answers 401 to a write with no one signed in, as from a page open to the public, and
+// 403 to someone llocal didn't make an Editor: kit.CurrentUser(r) is never nil in a write.
+// Roles are llocal's to give out (llocal.json declares them), so the app has no screen for them.
+func editors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if kit.CurrentUser(r) == nil {
+		u := kit.CurrentUser(r)
+		switch {
+		case u == nil:
 			http.Error(w, "Sign in to make changes.", http.StatusUnauthorized)
-			return
+		case !u.Has("Editor"):
+			http.Error(w, "Only an editor makes changes here. The app's owner can make you one on llocal.", http.StatusForbidden)
+		default:
+			next.ServeHTTP(w, r)
 		}
-		next.ServeHTTP(w, r)
 	})
 }
 

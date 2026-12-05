@@ -78,14 +78,18 @@ and their ranges are in [BENCHMARK.md](BENCHMARK.md).
   `app.SaveFile` and `app.ServeFile` take a person's photos and files in and send them back
   safely: the kind by the bytes, a size cap, names the server makes, photos shown and
   everything else downloaded, and a file gone once no record names it.
-- **No login screen.** The kit checks a signed token on each request and hands the route the
-  person: `kit.CurrentUser(r)`, with a stable id, email, name, groups and company.
+- **No login screen, and no people of its own.** The kit checks a signed token on each
+  request and hands the route the person: `kit.CurrentUser(r)`, with a stable id, email,
+  name, groups, company and the roles they hold (`kit.CurrentUser(r).Has("Sales")`). An app
+  declares its roles in `llocal.json`; whatever signs people in gives them out. `app.People`
+  is everyone who may open the app, visited or not, kept in tables the kit owns that an
+  app's rows point at.
 - **Tools for AI agents.** `app.Tool` gives a route to people's AI agents as a tool: a name,
   a description and the arguments it takes. The kit serves them as MCP at `/_mcp`, each
   called as the person the agent works for, so a tool does what that person may do in the
   app and no more, and one that only reads is refused its writes to the database.
 - **`llocal.json`** at the root says how to build and start it and what it needs: secrets by
-  name, outside services, schedules, webhook paths.
+  name, outside services, schedules, webhook paths, roles.
 
 [STANDARD.md](STANDARD.md) is the whole of it, with the rules an app keeps and how to move an
 existing app onto it (Supabase, Firebase, Postgres, Express, Flask, Next.js).
@@ -154,9 +158,18 @@ Claude Code, so you can try the app from an AI tool as well as a browser.
 go run llocal.app/kit/cmd/llocal-dev -name "Dana Ruiz" -email dana@example.com -groups finance -owner=false
 ```
 
-The test person owns the app unless `-owner=false`. Their id is always `u_dev`, whatever the
-name and email, so to try what someone else may do, give a row another `user_id` in the
-database. One `llocal-dev` runs an app at a time: the app's port is `llocal.json`'s.
+The test person owns the app unless `-owner=false`, and holds `llocal.json`'s roles as the
+app would be given them: every one for an owner, the default for anyone else. To try the
+app as several people, give `-people` a JSON file of them, each a name, an email, and owner,
+roles and groups as wanted, and switch between them at http://localhost:8000/_llocal/switch.
+The app is told about them all, as `app.People`:
+
+```json
+[{"name": "Dana", "email": "dana@example.com", "owner": true},
+ {"name": "Lee", "email": "lee@example.com", "roles": ["Sales"], "groups": ["Sales team"]}]
+```
+
+One `llocal-dev` runs an app at a time: the app's port is `llocal.json`'s.
 
 Its data stays between runs, in a folder named after the app's folder that `llocal-dev`
 prints; `-data` picks another.
@@ -203,18 +216,22 @@ signed in. So, before anyone else can reach the app, put a sign-in proxy in fron
   `LLOCAL_JWKS`,
 - lets nothing reach `/_mcp` but a call it makes for a person's AI agent, whose token names
   the agent (`agent`): the kit's tools answer no other,
-- answers `/_llocal/me` (who is signed in, for the front end) and `/_llocal/logout`.
+- answers `/_llocal/me` (who is signed in, for the front end) and `/_llocal/logout`,
+- puts in the token the roles of `llocal.json` the person holds (`roles`), and sends the app
+  everyone who may open it, signed (`identity.SignPeople`), in a `POST` to `/_llocal/people`,
+  as `llocal-dev` does.
 
 Or change `identify` in [kit.go](kit.go) to trust your proxy's own header. An app that keeps
 its own server instead of the kit's reads the plain headers `X-LLocal-User-Id`,
-`X-LLocal-User-Email`, `X-LLocal-User-Name` and `X-LLocal-Groups`, which the proxy sets the
-same way.
+`X-LLocal-User-Email`, `X-LLocal-User-Name`, `X-LLocal-Groups` and `X-LLocal-Roles`, which
+the proxy sets the same way.
 
 ## On llocal
 
 llocal hosts apps in this shape at an address like `inventory.acme.llocal.app`, with sign-in
-in front: people sign in before they reach the app, and the app is told who they are. Its
-owners choose who can open it: chosen people, groups, or everyone at the company. The
+in front: people sign in before they reach the app, and the app is told who they are, the
+roles they hold, and everyone who may open it. Its owners choose who can open it (chosen
+people, groups, or everyone at the company) and who holds which role. The
 company's IT sees every app, who owns it, who can open it and the audit log, in one place.
 See [llocal.app](https://llocal.app).
 

@@ -1,13 +1,15 @@
 // Package identity is the X-LLocal-Identity token the gateway adds to every request it
-// forwards to an app for a signed-in person, or for their AI agent, and the
-// X-LLocal-Schedule token it adds to each call it makes on the app's timetable: JWTs signed
-// with Ed25519 (alg EdDSA), each of its own type, checked against the public keys the runner
-// hands the app in LLOCAL_JWKS.
+// forwards to an app for a signed-in person, or for their AI agent, the X-LLocal-Schedule
+// token it adds to each call it makes on the app's timetable, and the X-LLocal-People token
+// on its call that tells the app who may open it: JWTs signed with Ed25519 (alg EdDSA), each
+// of its own type, checked against the public keys the runner hands the app in LLOCAL_JWKS.
 package identity
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,12 +24,20 @@ import (
 const (
 	Header         = "X-LLocal-Identity"
 	ScheduleHeader = "X-LLocal-Schedule"
+	PeopleHeader   = "X-LLocal-People"
+	// PeoplePath is where llocal sends an app the people who may open it.
+	PeoplePath = "/_llocal/people"
 )
+
+// LookSubject is the identity of llocal's look, a test person that only reads, to photograph
+// an app's pages: never one of the app's people.
+const LookSubject = "u_llocal_look"
 
 // The tokens' types, in their headers' typ, so neither passes for the other.
 const (
 	identityType = "JWT"
 	scheduleType = "llocal-schedule+jwt"
+	peopleType   = "llocal-people+jwt"
 )
 
 type Claims struct {
@@ -44,6 +54,9 @@ type Claims struct {
 	Owner bool `json:"owner"`
 	// Agent names the AI connection the call came through. A browser's request has none.
 	Agent string `json:"agent,omitempty"`
+	// Roles are the names of the app's roles (llocal.json) the person holds: every one for an
+	// owner, the default for someone given none. None in an app that declares none.
+	Roles []string `json:"roles,omitempty"`
 }
 
 // Schedule is a call llocal makes on an app's timetable: to the app at Audience, its host
@@ -52,6 +65,15 @@ type Claims struct {
 type Schedule struct {
 	Audience string `json:"aud"`
 	Path     string `json:"path"`
+	IssuedAt int64  `json:"iat"`
+	Expires  int64  `json:"exp"`
+}
+
+// People is llocal's call that tells an app everyone who may open it (PeoplePath): to the app
+// at Audience, its host name, with Digest the call's body's (Digest).
+type People struct {
+	Audience string `json:"aud"`
+	Digest   string `json:"digest"`
 	IssuedAt int64  `json:"iat"`
 	Expires  int64  `json:"exp"`
 }
@@ -110,7 +132,8 @@ func (k Keys) JWKS() []byte {
 
 // Set puts c on a request the gateway forwards to an app: the signed token, and the plain
 // headers a kept app reads, with the name, each group and the agent percent-encoded.
-// X-LLocal-Owner is there only for an owner, and X-LLocal-Agent only on an agent's call.
+// X-LLocal-Owner is there only for an owner, X-LLocal-Agent only on an agent's call, and
+// X-LLocal-Roles (role names, comma-separated) only for someone who holds one.
 func Set(h http.Header, kid string, key ed25519.PrivateKey, c Claims) {
 	groups := make([]string, len(c.Groups))
 	for i, g := range c.Groups {
@@ -127,6 +150,9 @@ func Set(h http.Header, kid string, key ed25519.PrivateKey, c Claims) {
 	if c.Agent != "" {
 		h.Set("X-LLocal-Agent", url.PathEscape(c.Agent))
 	}
+	if len(c.Roles) > 0 {
+		h.Set("X-LLocal-Roles", strings.Join(c.Roles, ","))
+	}
 }
 
 func Sign(kid string, key ed25519.PrivateKey, c Claims) string {
@@ -135,6 +161,10 @@ func Sign(kid string, key ed25519.PrivateKey, c Claims) string {
 
 func SignSchedule(kid string, key ed25519.PrivateKey, s Schedule) string {
 	return sign(kid, key, scheduleType, s)
+}
+
+func SignPeople(kid string, key ed25519.PrivateKey, p People) string {
+	return sign(kid, key, peopleType, p)
 }
 
 func sign(kid string, key ed25519.PrivateKey, typ string, payload any) string {
@@ -178,6 +208,31 @@ func VerifySchedule(keys Keys, token, audience, path string, now time.Time) erro
 		return errors.New("token expired")
 	}
 	return nil
+}
+
+// VerifyPeople checks the token on llocal's call that tells an app who may open it: its
+// signature, that it was made for audience (the app's host name) and for body, and that it
+// has not expired.
+func VerifyPeople(keys Keys, token, audience string, body []byte, now time.Time) error {
+	var p People
+	if err := verify(keys, token, peopleType, &p); err != nil {
+		return err
+	}
+	switch {
+	case p.Audience != audience:
+		return fmt.Errorf("token is for %q, not %q", p.Audience, audience)
+	case p.Digest != Digest(body):
+		return errors.New("token is for another body")
+	case now.Unix() >= p.Expires:
+		return errors.New("token expired")
+	}
+	return nil
+}
+
+// Digest is the SHA-256 of body, in hex.
+func Digest(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }
 
 // verify checks that token is of type typ and signed by one of keys, and reads its payload

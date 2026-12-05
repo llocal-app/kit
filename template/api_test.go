@@ -19,9 +19,9 @@ import (
 
 // The template's own tests: llocal hands an app the template without them.
 
-// sample is the template's app on an empty database, and a token for Dana: her browser's,
-// or, with agent, her AI agent's.
-func sample(t *testing.T) (*kit.App, func(agent string) string) {
+// sample is the template's app on an empty database, and a token for Dana, an Editor unless
+// roles say otherwise: her browser's, or, with agent, her AI agent's.
+func sample(t *testing.T) (*kit.App, func(agent string, roles ...string) string) {
 	pub, key, _ := ed25519.GenerateKey(nil)
 	t.Setenv("PORT", "8080")
 	t.Setenv("LLOCAL_URL", "https://team.example.llocal.app")
@@ -30,8 +30,28 @@ func sample(t *testing.T) (*kit.App, func(agent string) string) {
 	app := kit.New()
 	t.Cleanup(func() { app.DB.Close() })
 	routes(app, newHub())
-	return app, func(agent string) string {
-		return identity.Sign("k", key, identity.Claims{Subject: "u_1", Audience: "team.example.llocal.app", Expires: time.Now().Add(time.Minute).Unix(), Name: "Dana", Agent: agent})
+	return app, func(agent string, roles ...string) string {
+		if roles == nil {
+			roles = []string{"Editor"}
+		}
+		return identity.Sign("k", key, identity.Claims{Subject: "u_1", Audience: "team.example.llocal.app", Expires: time.Now().Add(time.Minute).Unix(), Name: "Dana", Agent: agent, Roles: roles})
+	}
+}
+
+// A Viewer reads the items and changes none.
+func TestOnlyEditorsChange(t *testing.T) {
+	app, dana := sample(t)
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{{"POST", "/api/items", 403}, {"GET", "/api/items", 200}} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"title": "Fix the sign"}`))
+		r.Header.Set(identity.Header, dana("", "Viewer"))
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Errorf("a Viewer's %s %s: %d %s", tc.method, tc.path, w.Code, w.Body)
+		}
 	}
 }
 
