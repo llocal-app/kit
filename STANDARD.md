@@ -53,8 +53,10 @@ an app's free allowance for llocal's AI, if the person chooses it when asked.
 
 ## Rules
 
-1. **Listen on `$PORT` on all interfaces** (`0.0.0.0`, which `$HOST` also says). Never a
-   fixed port, never `127.0.0.1` or `localhost`.
+1. **Listen on `$PORT`, at the address `$HOST` names when it is set**, and on all interfaces
+   (`0.0.0.0`) when it isn't. Never a fixed port or a fixed address: `llocal-dev` and
+   `llocal-serve` set `HOST` to `127.0.0.1`, and refuse to serve an app that answers beyond
+   it, where anyone could reach it without signing in.
 2. **Write only under `$LLOCAL_DATA` and `/tmp`.** The app's own folder is read-only on
    llocal, or thrown away on restart. A kept app that must write inside its folder lists
    that path under `persistent` and llocal links it into `/data`.

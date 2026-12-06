@@ -21,7 +21,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"flag"
@@ -33,13 +32,13 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"llocal.app/kit/cmd/internal/run"
 	"llocal.app/kit/identity"
 	"llocal.app/kit/recipe"
 )
@@ -88,23 +87,11 @@ func main() {
 	}
 
 	pub, key, _ := ed25519.GenerateKey(nil)
-	steps := slices.DeleteFunc([]string{"set -e", rec.Build, rec.Migrate, rec.Start}, func(s string) bool { return s == "" })
-	app := exec.Command("/bin/sh", "-c", strings.Join(steps, "\n"))
-	app.Stdout, app.Stderr = os.Stdout, os.Stderr
-	app.Env = append(os.Environ(),
-		"PORT="+strconv.Itoa(rec.Port),
-		"HOST=127.0.0.1",
+	app := run.Start([]string{rec.Build, rec.Migrate, rec.Start},
 		"LLOCAL_URL=http://"+*addr,
 		"LLOCAL_DATA="+*data,
 		"LLOCAL_JWKS="+string(identity.Keys{"dev": pub}.JWKS()),
 	)
-	if err := app.Start(); err != nil {
-		log.Fatal(err)
-	}
-	go func() {
-		app.Wait()
-		log.Fatalf("the app stopped: %v", app.ProcessState)
-	}()
 
 	people := []testPerson{{Name: *name, Email: *email, Owner: *owner, Groups: []string{}}}
 	if *groups != "" {
@@ -124,15 +111,11 @@ func main() {
 		return people[min(max(i, 0), len(people)-1)].claims(host, rec)
 	}
 	door := rec.DoorPath()
-	to := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(rec.Port))}
+	to := &url.URL{Scheme: "http", Host: app.Addr}
 	mux := http.NewServeMux()
 	mux.Handle("/", &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(to)
-		for name := range r.Out.Header {
-			if strings.HasPrefix(name, "X-Llocal-") {
-				r.Out.Header.Del(name)
-			}
-		}
+		run.Strip(r.Out.Header)
 		now := time.Now()
 		p := r.In.URL.Path
 		if r.In.Method == http.MethodPost && slices.ContainsFunc(rec.Schedules, func(s recipe.Schedule) bool { return s.Path == p }) {
@@ -169,9 +152,19 @@ func main() {
 		}
 		fmt.Fprint(w, "</ul>")
 	})
-	if rec.Shape == "standard" {
-		go tell(to, rec, host, key, people)
-	}
+	go func() {
+		app.Ready(rec)
+		if rec.Shape != "standard" {
+			return
+		}
+		var all []identity.Claims
+		for _, p := range people {
+			all = append(all, p.claims(host, rec))
+		}
+		if err := run.Tell(to.String(), host, "dev", key, all); err != nil {
+			log.Printf("telling the app its test people: %v", err)
+		}
+	}()
 	first := people[0]
 	log.Printf("the app is at http://%s, signed in as %s <%s>, with its data in %s (development only)", *addr, first.Name, first.Email, *data)
 	if len(people) > 1 {
@@ -228,59 +221,4 @@ func (p testPerson) claims(host string, rec *recipe.Recipe) identity.Claims {
 	}
 	return identity.Claims{Subject: "u_dev_" + p.Email, Audience: host, Email: p.Email, Name: p.Name, Groups: append([]string{}, p.Groups...),
 		Company: "c_dev", Owner: p.Owner, Roles: roles}
-}
-
-// tell sends the app the test people once it answers, as llocal sends it everyone who may open it.
-func tell(to *url.URL, rec *recipe.Recipe, host string, key ed25519.PrivateKey, people []testPerson) {
-	type group struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	type person struct {
-		ID     string   `json:"id"`
-		Name   string   `json:"name"`
-		Email  string   `json:"email"`
-		Owner  bool     `json:"owner"`
-		Roles  []string `json:"roles"`
-		Groups []string `json:"groups"`
-	}
-	var in struct {
-		People    []person `json:"people"`
-		Groups    []group  `json:"groups"`
-		Forgotten []string `json:"forgotten"`
-	}
-	in.Forgotten = []string{}
-	for _, p := range people {
-		c := p.claims(host, rec)
-		ids := []string{}
-		for _, g := range c.Groups {
-			ids = append(ids, "g_"+g)
-			if !slices.ContainsFunc(in.Groups, func(x group) bool { return x.Name == g }) {
-				in.Groups = append(in.Groups, group{"g_" + g, g})
-			}
-		}
-		in.People = append(in.People, person{c.Subject, c.Name, c.Email, c.Owner, c.Roles, ids})
-	}
-	body, _ := json.Marshal(in)
-	for {
-		if resp, err := http.Get(to.String() + rec.HealthPath()); err == nil {
-			resp.Body.Close()
-			if resp.StatusCode < 500 {
-				break
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	now := time.Now()
-	req, _ := http.NewRequest(http.MethodPost, to.String()+identity.PeoplePath, bytes.NewReader(body))
-	req.Header.Set(identity.PeopleHeader, identity.SignPeople("dev", key, identity.People{Audience: host, Digest: identity.Digest(body), IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		log.Printf("telling the app its test people: %v", err)
-		return
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		log.Printf("telling the app its test people: it answered %d", resp.StatusCode)
-	}
 }

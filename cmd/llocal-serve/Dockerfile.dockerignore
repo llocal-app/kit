@@ -1,0 +1,8 @@
+.git
+**/.env*
+**/*.key
+**/*.pem
+**/llocal-serve.json
+**/node_modules
+Dockerfile*
+compose.yaml

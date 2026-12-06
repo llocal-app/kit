@@ -169,7 +169,8 @@ The app is told about them all, as `app.People`:
  {"name": "Lee", "email": "lee@example.com", "roles": ["Sales"], "groups": ["Sales team"]}]
 ```
 
-One `llocal-dev` runs an app at a time: the app's port is `llocal.json`'s.
+The app gets a free port of its own, so several apps can run side by side, each with its
+own `-addr`. When the app stops, `llocal-dev` stops with it.
 
 Its data stays between runs, in a folder named after the app's folder that `llocal-dev`
 prints; `-data` picks another.
@@ -192,39 +193,172 @@ framework, pages, routes, database, login and the keys it reads, never their val
 
 ## Run it yourself
 
-Build it with its `build` command (`go build -o server .` for the starter), then start it
-with:
+`llocal-serve` runs a kit app on your own computer or server, for one person: you. It is
+llocal's sign-in at its smallest. In the app's folder:
+
+```bash
+go run llocal.app/kit/cmd/llocal-serve
+```
+
+It builds and starts the app as `llocal.json` says, and stands in front of it at
+http://localhost:8370. With no password set it answers this machine only, and prints a link:
+open it to sign in that browser. Being on the machine isn't enough, since another user, a
+tunnel or a proxy on it could reach the same port. A link works once, within 15 minutes, and
+`llocal-serve link` prints another whenever you need one, at the address the running
+`llocal-serve` listens on.
+
+On this machine without HTTPS, the browser keeps the session for `localhost`, whatever the
+port, so another program serving pages on this machine, which the same browser visits, can
+receive the session and use it as you. Use it that way only on a machine you alone use, and
+put anything else behind HTTPS. To reach the app from anywhere else, set a password first:
+
+```bash
+go run llocal.app/kit/cmd/llocal-serve passwd
+```
+
+Then you sign in once in each browser, and the app sees you as its owner, holding every role
+`llocal.json` declares. `llocal-serve` also:
+
+- tells the app that you are everyone who may open it,
+- calls `llocal.json`'s `schedules` on their timetable, signed as the app's `Scheduled`
+  expects, in the time zone `TZ` names,
+- opens `public_paths` to anyone, signed out, up to 600 reads and 60 other requests a minute
+  from each address, as llocal does,
+- opens `machine_paths` to a request with a key in `X-LLocal-Key`: `llocal-serve key`
+  makes one, shown once,
+- opens the app's tools at `/_mcp` to an AI agent with a token as `Authorization: Bearer`:
+  `llocal-serve token` makes one, shown once, and prints the line that adds it to Claude Code,
+- refuses anything another site started that would change something.
+
+The app gets `HOST=127.0.0.1` and a port of its own, and must listen there: a kit app does.
+An app that listens on every address could be reached around `llocal-serve`, with no
+sign-in, so once the app is up, and every minute after, `llocal-serve` tries the app's port
+on this machine's other addresses and stops, saying so, if it answers. That covers the app's
+own port only: an app that opens other ports is its owner's to keep closed.
+
+Its config and the app's data live under one folder: `llocal-serve/<the app's folder name>`
+in your config folder, or `-dir`, with the config in `config/` and the app's data in
+`app/data/`, apart. The config holds the password's hash, the keys' and tokens' hashes and
+the key it signs with, and only you may read it: `llocal-serve` won't start if others can.
+`llocal-serve forget <name>` removes a key or token, and `llocal-serve set <setting> <value>`
+sets `name`, `email`, `url`, `proxy` or `plain_http`. The app's secrets come from the
+environment `llocal-serve` runs in.
+
+`llocal-serve` does no HTTPS itself. On a server, put it behind a proxy that does, tell it
+the address people use and name the proxy, whose `X-Forwarded-For` and `X-Forwarded-Proto`
+it then believes (nobody else's):
+
+```bash
+go run llocal.app/kit/cmd/llocal-serve set url https://notes.example.com
+go run llocal.app/kit/cmd/llocal-serve set proxy 127.0.0.1
+go run llocal.app/kit/cmd/llocal-serve -addr 127.0.0.1:8370
+```
+
+The proxy must set both headers itself, replacing whatever the visitor sent. [Caddy](https://caddyserver.com)
+does that by default:
+
+```
+notes.example.com {
+	reverse_proxy 127.0.0.1:8370
+}
+```
+
+In nginx:
+
+```
+map $http_upgrade $connection_upgrade {
+	default upgrade;
+	''      close;
+}
+
+server {
+	# listen 443 ssl, server_name and the certificate, as for any site
+	location / {
+		proxy_pass http://127.0.0.1:8370;
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-For $remote_addr;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		# WebSockets
+		proxy_http_version 1.1;
+		proxy_set_header Upgrade $http_upgrade;
+		proxy_set_header Connection $connection_upgrade;
+		# live updates (server-sent events) as they happen, kept open
+		proxy_buffering off;
+		proxy_read_timeout 1h;
+	}
+}
+```
+
+From any machine but its own, it takes the password only over HTTPS. On a network you trust,
+`llocal-serve set plain_http true` allows plain HTTP; anyone else on that network can then
+read the password and the session as they pass, and sign in as you.
+
+After a few wrong passwords, each try waits longer than the last, counted for each address,
+and strangers' tries are also counted all together, so many addresses can't guess faster
+than one. That shared count could let a stranger keep a new browser waiting, but never one
+that has signed in before: it keeps a device cookie, and its tries are counted on their own.
+From a new browser during such an attack, open a link from `llocal-serve link`. A session
+works only over the scheme it was made under (HTTPS or not), and ends after a week unused,
+after 30 days whatever happens, when you sign out, when the password changes and when
+`llocal-serve` restarts. A new password forgets every browser too.
+
+Someone not signed in gets five minutes to send a request's body, and at most 32 MB; you,
+signed in, have neither limit.
+
+### With Docker
+
+Copy `Dockerfile`, `Dockerfile.dockerignore` and `compose.yaml` from
+[cmd/llocal-serve](cmd/llocal-serve) into the app's folder, then:
+
+```bash
+docker compose run --rm app llocal-serve passwd
+docker compose up -d
+```
+
+The image builds the app and `llocal-serve` from the kit the app requires. The config and
+the app's data are in one volume, at `/data`; the app's secrets go in `.env`, which, with
+any other `.env*`, key or config file and `.git`, stays out of the image. Compose answers
+this machine only, at http://localhost:8370, and won't start without a password.
+
+Inside its container, every request seems to come from Docker's bridge, so `llocal-serve`
+can't tell your browser from another machine. On your own computer, allow plain HTTP
+(`docker compose run --rm app llocal-serve set plain_http true`); that is safe only while
+compose publishes the port on 127.0.0.1, and the setting stays in the volume, so turn it off
+before moving to a server. On a server, run the HTTPS proxy on the host and name as the
+proxy the address requests reach the container from: the bridge's gateway, like
+`172.18.0.1`, which `llocal-serve` logs when it refuses a sign-in over plain HTTP. Only
+then is each visitor's own address used, for counting tries too.
+
+### What it isn't
+
+`llocal-serve` is for one person. People and their sign-in, groups and who holds which role,
+a company's own sign-in (OpenID Connect, SAML), directory sync, company verification,
+backups, updates, sleeping when nobody uses the app, and a sandbox around it are not here.
+That is what llocal does.
+
+### Behind your own proxy
+
+To put something else in front of the app, start it with:
 
 | setting | what it is |
 |---------|-----------|
-| `PORT`, `HOST` | where it listens, like `8080` and `0.0.0.0` |
+| `PORT`, `HOST` | where it listens, like `8080` and `127.0.0.1` |
 | `LLOCAL_URL` | its public address, like `https://notes.example.com` |
 | `LLOCAL_DATA` | the folder for its database and files |
 | `LLOCAL_JWKS` | the public keys it trusts to say who is signed in |
 | `TZ` | its time zone, like `America/Denver` |
 | each name in `secrets` | that secret's value |
 
-What it needs in front of it is sign-in. The kit trusts a request's person only from the
-`X-LLocal-Identity` header: a token signed with Ed25519 by a key in `LLOCAL_JWKS`, made for
-the app's host name, with an expiry ([identity](identity/identity.go) has the
-format, and `identity.Sign` makes one). A request without it reaches the app with nobody
-signed in. So, before anyone else can reach the app, put a sign-in proxy in front of it that:
-
-- signs people in,
-- removes any `X-LLocal-*` header a visitor sends,
-- adds the token for the person, signed with its own key, whose public half is the app's
-  `LLOCAL_JWKS`,
-- lets nothing reach `/_mcp` but a call it makes for a person's AI agent, whose token names
-  the agent (`agent`): the kit's tools answer no other,
-- answers `/_llocal/me` (who is signed in, for the front end) and `/_llocal/logout`,
-- puts in the token the roles of `llocal.json` the person holds (`roles`), and sends the app
-  everyone who may open it, signed (`identity.SignPeople`), in a `POST` to `/_llocal/people`,
-  as `llocal-dev` does.
-
-Or change `identify` in [kit.go](kit.go) to trust your proxy's own header. An app that keeps
-its own server instead of the kit's reads the plain headers `X-LLocal-User-Id`,
-`X-LLocal-User-Email`, `X-LLocal-User-Name`, `X-LLocal-Groups` and `X-LLocal-Roles`, which
-the proxy sets the same way.
+The kit trusts a request's person only from the `X-LLocal-Identity` header: a token signed
+with Ed25519 by a key in `LLOCAL_JWKS`, made for the app's host name, with an expiry
+([identity](identity/identity.go) has the format, and `identity.Sign` makes one). A request
+without it reaches the app with nobody signed in. So what stands in front must remove any
+`X-LLocal-*` header a visitor sends, add the token for the person, let nothing reach `/_mcp`
+but a call for a person's AI agent (whose token names the agent), answer `/_llocal/me` and
+`/_llocal/logout`, and send the app everyone who may open it, signed, in a `POST` to
+`/_llocal/people`, as [llocal-serve](cmd/llocal-serve) does. An app that keeps its own server
+instead of the kit's reads the plain headers `X-LLocal-User-Id`, `X-LLocal-User-Email`,
+`X-LLocal-User-Name`, `X-LLocal-Groups` and `X-LLocal-Roles`, which are set the same way.
 
 ## On llocal
 

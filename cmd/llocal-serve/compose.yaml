@@ -1,0 +1,21 @@
+# A kit app for one person: the app behind llocal-serve, with its data, llocal-serve's config
+# included, in one volume. It answers this machine only (127.0.0.1); a proxy that does HTTPS,
+# like Caddy, puts it on the internet. The app's secrets go in .env, which stays out of the
+# image.
+services:
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8370:8370"
+    environment:
+      TZ: ${TZ:-UTC}
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - data:/data
+
+volumes:
+  data:

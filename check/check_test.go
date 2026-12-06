@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -43,13 +45,26 @@ func starter(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+// freePort is a port for one test's app, held until the test ends. It is below the range
+// systems hand out when asked for any port, so nothing else picks it, and a lock file keeps
+// it from every other test process that takes ports this way.
 func freePort(t *testing.T) string {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for p := 20000 + rand.IntN(10000); ; p = 20000 + (p-19999)%10000 {
+		f, err := os.OpenFile(filepath.Join(os.TempDir(), "llocal-check-port-"+strconv.Itoa(p)), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			f.Close()
+			continue
+		}
+		if l, err := net.Listen("tcp", ":"+strconv.Itoa(p)); err == nil {
+			l.Close()
+			t.Cleanup(func() { f.Close() })
+			return strconv.Itoa(p)
+		}
+		f.Close()
 	}
-	defer l.Close()
-	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 }
 
 // write writes files into dir; a path mapped to "" is removed.
