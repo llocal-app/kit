@@ -210,6 +210,9 @@ func listOrders(app *kit.App) http.HandlerFunc {
 - `app.DB` is the SQLite database (WAL, foreign keys on, `synchronous` NORMAL, at most six
   connections; a new file is made with `auto_vacuum` INCREMENTAL). Writes take turns at its
   one writer, in the order they came, and reads go on beside them. Use `?` placeholders.
+  A request cut off mid-statement (the person leaves, the client hangs up) gets its
+  context's error and leaves nothing behind: its connection reads the newest data and writes
+  as before, and a transaction is never half rolled back.
   SQLite's temporary files go to `$LLOCAL_DATA/tmp`, emptied at each start. Functions
   registered with modernc's `sqlite.RegisterFunction` (and kin) before `kit.New()` reach
   `app.DB`.

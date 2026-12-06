@@ -9,13 +9,16 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"modernc.org/libc"
 	_ "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // busyTimeout is how long a write waits for its turn before it fails.
@@ -135,7 +138,21 @@ func (c connector) Connect(context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &liteConn{conn.(sqliteConn), c.w, false}, nil
+	return &liteConn{sqliteConn: conn.(sqliteConn), w: c.w, db: handle(conn)}, nil
+}
+
+// handle is SQLite's own handle of a modernc connection, which modernc keeps unexported, found
+// as the connection opens; 0 from a modernc that keeps it otherwise, whose statements are then
+// never interrupted.
+var handle = func(conn driver.Conn) uintptr {
+	v := reflect.ValueOf(conn)
+	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
+		return 0
+	}
+	if f := v.Elem().FieldByName("db"); f.Kind() == reflect.Uintptr {
+		return uintptr(f.Uint())
+	}
+	return 0
 }
 
 func (connector) Driver() driver.Driver { return registered }
@@ -165,13 +182,14 @@ type liteConn struct {
 	sqliteConn
 	w  writer
 	tx bool
+	db uintptr
 }
 
 func (c *liteConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	if err := c.w.lock(ctx); err != nil {
 		return nil, err
 	}
-	t, err := c.sqliteConn.BeginTx(ctx, opts)
+	t, err := c.sqliteConn.BeginTx(context.WithoutCancel(ctx), opts)
 	if err != nil {
 		c.w.unlock()
 		return nil, err
@@ -181,29 +199,33 @@ func (c *liteConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.T
 }
 
 func (c *liteConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	return c.exec(ctx, func() (driver.Result, error) { return c.sqliteConn.ExecContext(ctx, query, args) })
+	return c.exec(ctx, func(ctx context.Context) (driver.Result, error) { return c.sqliteConn.ExecContext(ctx, query, args) })
 }
 
 func (c *liteConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.query(ctx, mayWrite(query), func() (driver.Rows, error) { return c.sqliteConn.QueryContext(ctx, query, args) })
+	return c.query(ctx, mayWrite(query), func(ctx context.Context) (driver.Rows, error) { return c.sqliteConn.QueryContext(ctx, query, args) })
+}
+
+func (c *liteConn) Ping(ctx context.Context) error {
+	return c.sqliteConn.Ping(context.WithoutCancel(ctx))
 }
 
 func (c *liteConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
-	s, err := c.sqliteConn.PrepareContext(ctx, query)
+	s, err := c.sqliteConn.PrepareContext(context.WithoutCancel(ctx), query)
 	if err != nil {
 		return nil, err
 	}
 	return liteStmt{s.(sqliteStmt), c, mayWrite(query)}, nil
 }
 
-func (c *liteConn) exec(ctx context.Context, run func() (driver.Result, error)) (driver.Result, error) {
+func (c *liteConn) exec(ctx context.Context, run func(context.Context) (driver.Result, error)) (driver.Result, error) {
 	if !c.tx {
 		if err := c.w.lock(ctx); err != nil {
 			return nil, err
 		}
 		defer c.w.unlock()
 	}
-	return run()
+	return stoppable(ctx, c, run)
 }
 
 var (
@@ -217,14 +239,14 @@ func mayWrite(query string) bool {
 	return returning.MatchString(query) || !plainRead.MatchString(query)
 }
 
-func (c *liteConn) query(ctx context.Context, writes bool, run func() (driver.Rows, error)) (driver.Rows, error) {
+func (c *liteConn) query(ctx context.Context, writes bool, run func(context.Context) (driver.Rows, error)) (driver.Rows, error) {
 	if c.tx || !writes {
-		return run()
+		return stoppable(ctx, c, run)
 	}
 	if err := c.w.lock(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := run()
+	rows, err := stoppable(ctx, c, run)
 	if err != nil {
 		c.w.unlock()
 		return nil, err
@@ -245,11 +267,47 @@ type liteStmt struct {
 }
 
 func (s liteStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	return s.c.exec(ctx, func() (driver.Result, error) { return s.sqliteStmt.ExecContext(ctx, args) })
+	return s.c.exec(ctx, func(ctx context.Context) (driver.Result, error) { return s.sqliteStmt.ExecContext(ctx, args) })
 }
 
 func (s liteStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	return s.c.query(ctx, s.writes, func() (driver.Rows, error) { return s.sqliteStmt.QueryContext(ctx, args) })
+	return s.c.query(ctx, s.writes, func(ctx context.Context) (driver.Rows, error) { return s.sqliteStmt.QueryContext(ctx, args) })
+}
+
+// stoppable runs a statement with a context that never ends, since modernc can drop the rows
+// of a query whose context ends, leaving its statement running and its connection in a read
+// that sees nothing newer and can't write. If ctx ends meanwhile it answers ctx's error, once
+// the statement is done and its rows closed. Outside a transaction an end of ctx also
+// interrupts the statement, to stop its cost; never inside one, where SQLite answers an
+// interrupted write by rolling the whole transaction back.
+func stoppable[T any](ctx context.Context, c *liteConn, run func(context.Context) (T, error)) (T, error) {
+	if ctx.Done() == nil {
+		return run(ctx)
+	}
+	interrupt := !c.tx && c.db != 0
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		if interrupt {
+			c.interrupt()
+		}
+		close(stopped)
+	})
+	v, err := run(context.WithoutCancel(ctx))
+	if stop() {
+		return v, err
+	}
+	<-stopped
+	if rows, ok := any(v).(driver.Rows); ok && err == nil {
+		rows.Close()
+	}
+	var none T
+	return none, ctx.Err()
+}
+
+func (c *liteConn) interrupt() {
+	tls := libc.NewTLS()
+	defer tls.Close()
+	sqlite3.Xsqlite3_interrupt(tls, c.db)
 }
 
 type liteTx struct {
