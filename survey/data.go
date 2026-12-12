@@ -326,7 +326,7 @@ func (p *project) tables() {
 		if path.Ext(n) == ".sql" {
 			t = sqlComment.ReplaceAllString(t, "")
 		}
-		if !p.browser[n] {
+		if !p.browser[n] && !strings.Contains(p.text[n], "-- kit: other_database") {
 			p.sqlTables(kind, n, t)
 		}
 		locs := drizzleTable.FindAllStringSubmatchIndex(t, -1)

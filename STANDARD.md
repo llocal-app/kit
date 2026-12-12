@@ -223,6 +223,9 @@ func listOrders(app *kit.App) http.HandlerFunc {
   line can say otherwise: `-- kit: foreign_keys=on` runs it with them on (a delete cascades
   as it says) and checks nothing after; `-- kit: foreign_key_check=deal,note` checks only
   those tables after it, which a large file needs: the whole check reads every row.
+- SQL that makes the tables of another SQLite file the app keeps under `$LLOCAL_DATA` (a
+  scratch file for a long job, say) carries the comment `-- kit: other_database`. The checker
+  then asks no migration of `app.db` for the tables in that source file.
 - A route that answers 500 or more is logged with the first line it wrote, so use
   `http.Error(w, err.Error(), http.StatusInternalServerError)` for what fails.
 - `app.Files` is an `*os.Root` at `$LLOCAL_DATA/files`: names cannot escape it.

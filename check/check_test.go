@@ -121,6 +121,18 @@ func with(app, more string) string {
 	return strings.Replace(app, "app.Run()", more+"\n\tapp.Run()", 1)
 }
 
+// TestDataCopyLeavesValuesToTheOldRows: a trigger that refuses the copy's sample value says
+// nothing about the old rows, which met it.
+func TestDataCopyLeavesValuesToTheOldRows(t *testing.T) {
+	r := Run(context.Background(), starter(t, map[string]string{
+		"db/migrations/001_notes.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, user_id TEXT NOT NULL, by_name TEXT NOT NULL);\n" +
+			"CREATE TRIGGER notes_name BEFORE INSERT ON notes WHEN NEW.by_name = '1' BEGIN SELECT RAISE(ABORT, 'notes: a name that is not allowed'); END;\n",
+	}), survey(t))
+	if !r.OK {
+		t.Fatalf("failed: %+v", r.Checks)
+	}
+}
+
 func survey(t *testing.T) Survey {
 	s, err := LoadSurvey("testdata/survey.json")
 	if err != nil {

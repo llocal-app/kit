@@ -281,6 +281,24 @@ func TestRenamedTables(t *testing.T) {
 	}
 }
 
+// TestOtherDatabase: tables made in a source file marked as another database's are not
+// app.db's.
+func TestOtherDatabase(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, map[string]string{
+		"package.json":       `{"dependencies": {"better-sqlite3": "11"}}`,
+		"migrations/001.sql": "CREATE TABLE jobs (id integer);\n",
+		"src/stage.js":       "const stage = `-- kit: other_database\nCREATE TABLE import_row (id integer);`\n",
+	})
+	var got []string
+	for _, tb := range run(t, dir).DataStores[0].Tables {
+		got = append(got, tb.Name)
+	}
+	if want := []string{"jobs"}; !slices.Equal(got, want) {
+		t.Errorf("tables %q, want %q", got, want)
+	}
+}
+
 // TestFunctionWebhook: a webhook that is a function today has no address on the app yet, so
 // the plan does not tell the service one.
 func TestFunctionWebhook(t *testing.T) {

@@ -3,10 +3,14 @@ package check
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
 	"strings"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -79,8 +83,8 @@ func (c *checker) dataCopy(ctx context.Context, file string, tables []Table) err
 		}
 		_, err = tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`, ident(name), strings.Join(cols, ", "), strings.Join(marks, ", ")), row...)
 		switch m := notNull.FindStringSubmatch(fmt.Sprint(err)); {
-		case err == nil || strings.Contains(err.Error(), "CHECK constraint failed"):
-			// A sample row can't know what a CHECK wants; the old rows met it.
+		case err == nil || refusedValue(err):
+			// A sample row can't know what a CHECK or a trigger wants; the old rows met it.
 		case m != nil:
 			failed = append(failed, fmt.Sprintf("llocal's copy of the old data can't fill table %q: its column %s is required and the old %s table has no %s; let it be empty or give it a default, so the old rows come across, or fill the table in db/import.sql", name, m[1], t.Name, m[1]))
 		default:
@@ -88,6 +92,12 @@ func (c *checker) dataCopy(ctx context.Context, file string, tables []Table) err
 		}
 	}
 	return joined(failed)
+}
+
+// refusedValue says a CHECK or a trigger refused the row's values.
+func refusedValue(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && (e.Code() == sqlite3.SQLITE_CONSTRAINT_CHECK || e.Code() == sqlite3.SQLITE_CONSTRAINT_TRIGGER)
 }
 
 // sample is a value a column of SQLite type typ takes.
