@@ -35,8 +35,8 @@ func TestTheStarter(t *testing.T) {
 	}
 	mod, _ := os.ReadFile(filepath.Join(kit, "go.mod"))
 	sum, _ := os.ReadFile(filepath.Join(kit, "go.sum"))
-	_, requires, _ := strings.Cut(string(mod), "\nrequire")
-	os.WriteFile(filepath.Join(app, "go.mod"), []byte("module notes\n\ngo 1.24.0\n\nrequire llocal.app/kit v0.0.0\n\nreplace llocal.app/kit => "+kit+"\n\nrequire"+requires), 0o644)
+	head, requires, _ := strings.Cut(string(mod), "\nrequire")
+	os.WriteFile(filepath.Join(app, "go.mod"), []byte(strings.Replace(head, "llocal.app/kit", "notes", 1)+"\nrequire llocal.app/kit v0.0.0\n\nreplace llocal.app/kit => "+kit+"\n\nrequire"+requires), 0o644)
 	os.WriteFile(filepath.Join(app, "go.sum"), sum, 0o644)
 	os.WriteFile(filepath.Join(app, "llocal.json"), []byte(`{"shape": "standard", "base": "go", "build": "go build -o server .", "start": "./server", "port": 8080, "static": "web",
 	  "roles": [{"name": "Sales", "title": "Sales rep", "default": true}, {"name": "Manager", "title": "Manager"}]}`), 0o644)

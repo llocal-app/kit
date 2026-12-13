@@ -35,9 +35,9 @@ func starter(t *testing.T, files map[string]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, requires, _ := strings.Cut(string(mod), "\nrequire")
+	head, requires, _ := strings.Cut(string(mod), "\nrequire")
 	write(t, dir, map[string]string{
-		"go.mod": "module starter\n\ngo 1.24.0\n\nrequire llocal.app/kit v0.0.0\n\nreplace llocal.app/kit => " + kit + "\n\nrequire" + requires,
+		"go.mod": strings.Replace(head, "llocal.app/kit", "starter", 1) + "\nrequire llocal.app/kit v0.0.0\n\nreplace llocal.app/kit => " + kit + "\n\nrequire" + requires,
 		"go.sum": string(sum),
 	})
 	edit(t, filepath.Join(dir, "llocal.json"), "8080", freePort(t))
