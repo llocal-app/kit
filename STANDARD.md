@@ -934,7 +934,9 @@ This app runs on llocal in its standard shape; keep it that way (llocal.app/agen
 - What a person can do in the app, their AI agent can do through a tool: a route that takes
   and answers JSON gets one (app.Tool), with a description for a model. A tool on a GET
   never writes.
-- New secrets and build settings go in llocal.json by name, never in the code.
+- New secrets and build settings go in llocal.json by name, never in the code. The person
+  pastes a secret's value on the app's Keys page, from the link llocal's request_keys
+  gives; never ask for one.
 - No timers in the server: scheduled work is a route behind app.Scheduled plus a
   "schedules" entry.
 - Before pushing, check it as llocal.app/agent.md says ("4. Check").

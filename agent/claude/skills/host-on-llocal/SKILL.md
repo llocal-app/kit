@@ -12,7 +12,7 @@ The work is a loop: scan, change, check, upload, repeat. In short:
 1. `whoami`, then `survey_checklist`: write `survey.json` describing the project as it is,
    and get llocal's plan for it.
 2. Show the person the plan (what is left, and what llocal's AI would spend converting it),
-   ask for the name, the keys and who should open it, and wait for their go-ahead. Then
+   ask for the name and who should open it, and wait for their go-ahead. Then
    `create_app`, and upload the project as it is: llocal scans every upload.
 3. `get_brief`: the changes to make, in order. Make them in a new branch, give each route of
    a server on the kit a tool for the person's AI agent (`app.Tool`), and add the "Hosting
@@ -22,7 +22,8 @@ The work is a loop: scan, change, check, upload, repeat. In short:
 6. `get_plan`: what is done since the upload before, and what is still left. Repeat from 3
    until nothing is left, or, once `within_allowance`, ask the person whether llocal's agent
    should do the rest (`request_convert`).
-7. `set_secret`, `deploy`, `deployment_status`; on a failed check read `logs`, fix, `push`.
+7. `request_keys`, and give the person its link: they paste each key there themselves. Then
+   `deploy`, `deployment_status`; on a failed check read `logs`, fix, `push`.
 8. `invite` and `set_access`, then give the person the preview link. Going live is theirs.
 
 Without llocal's tools (not signed in yet, or the person can't sign in yet), don't stop: do
@@ -39,7 +40,8 @@ Always:
   ask them, and call it only after they say yes.
 - When `deployment_status` carries an `offer`, llocal's checks failed twice: stop and ask the
   person whether llocal's agent should take over (`request_convert`) before trying again.
-- Never write a secret's value anywhere but `set_secret`.
+- Never ask for, repeat or write a secret's value: the person pastes it on the app's Keys
+  page, from the link `request_keys` gives. A public build setting is `set_build_setting`.
 - Going live, confirming the rules llocal's agent wrote, the old database's key for the data
   copy, and putting an app live as it is are the person's, on the app's page
   (`person_steps` in `deployment_status`).
