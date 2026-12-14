@@ -40,6 +40,8 @@ Always:
   ask them, and call it only after they say yes.
 - When `deployment_status` carries an `offer`, llocal's checks failed twice: stop and ask the
   person whether llocal's agent should take over (`request_convert`) before trying again.
+- When it carries `waiting`, a push to an app llocal converted waits: ask the person whether
+  llocal's agent carries it over (`request_convert`) or you do, from `get_brief`.
 - Never ask for, repeat or write a secret's value: the person pastes it on the app's Keys
   page, from the link `request_keys` gives. A public build setting is `set_build_setting`.
 - Going live, confirming the rules llocal's agent wrote, the old database's key for the data

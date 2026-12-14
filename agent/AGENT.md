@@ -246,4 +246,12 @@ it says.
 Keep working in the shape, check it (step 4), commit, and `push`. A live app keeps running the
 version it has until the new one builds and starts. `rollback` puts the one before back.
 
+On an app llocal's agent converted, the version that runs is llocal's, not the person's
+original. A push of the original without `llocal.json` starts nothing: it waits, and
+`deployment_status` says so (`waiting`). Ask the person who carries it over onto llocal's
+version: llocal's agent (`request_convert`, free to them within llocal's allowance), or you.
+For you, `get_brief` says how: the person downloads llocal's version on the app's page, you
+make the same change there, check it, and `push` it; it has `llocal.json`, so llocal builds it
+as it is.
+
 ---
