@@ -1,8 +1,9 @@
 {
   "name": "llocal",
   "version": "1.0.0",
-  "description": "Host this project on llocal: survey it, rework it onto llocal's standard shape (one Go server, one SQLite file, no login of its own), upload it, and hand over a preview behind your company's sign-in.",
+  "description": "Host the app you built with AI on llocal. Claude reads your project, makes what has to change before it runs there, uploads it, and hands you a preview at the app's own address, with sign-in built in so you decide who gets in.",
   "author": { "name": "llocal", "email": "help@llocal.app", "url": "https://llocal.app" },
   "homepage": "https://llocal.app/agent.md",
+  "privacyPolicyUrl": "https://llocal.app/privacy",
   "license": "MIT"
 }
