@@ -1,9 +1,13 @@
 {
   "name": "llocal",
+  "displayName": "llocal",
   "version": "1.0.0",
   "description": "Host the app you built with AI on llocal. Claude reads your project, makes what has to change before it runs there, uploads it, and hands you a preview at the app's own address, with sign-in built in so you decide who gets in.",
   "author": { "name": "llocal", "email": "help@llocal.app", "url": "https://llocal.app" },
   "homepage": "https://llocal.app/agent.md",
+  "documentationUrl": "https://llocal.app/agent.md",
+  "supportUrl": "https://llocal.app/contact",
   "privacyPolicyUrl": "https://llocal.app/privacy",
+  "termsOfServiceUrl": "https://llocal.app/terms",
   "license": "MIT"
 }
