@@ -48,8 +48,8 @@ upload it, and repeat.
 4. **Upload** it, and llocal scans it again. Once an upload has a valid `llocal.json`,
    llocal builds it, runs the same checker and starts it.
 
-llocal's own AI can do the last mile on llocal's side, for free, once what is left is within
-an app's free allowance for llocal's AI, if the person chooses it when asked.
+llocal's own AI can do it on llocal's side instead, for the prompts llocal's plan for the app
+names, if the person chooses it when asked.
 
 ## Rules
 
@@ -877,8 +877,7 @@ or build output), installs and builds the copy afresh with the settings llocal's
 runs the app the way llocal will, and prints one line per check. The fresh install and build
 take minutes. Every `FAIL` line says what is wrong and what to do. llocal runs the same
 checker on every version of an app with a server before it starts, and after two failed
-checks, while the app is within its free allowance, llocal's AI offers to do the conversion
-itself.
+checks llocal offers its own AI's conversion, for the prompts it names.
 
 `-built` checks the folder as it is, with no copy, install or build: quicker for checking
 again how an app you have just built runs, but it can pass what llocal's build fails. The

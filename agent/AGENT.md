@@ -12,14 +12,13 @@ for free and says what is left before the app fits its standard shape, and how m
 was left at the upload before is done. You make the changes here, on the person's computer,
 check them, and upload again, until nothing is left and llocal builds the app.
 
-llocal's own agent can do the conversion on llocal's side instead (`request_convert`), free
-to the person, while what is left is small: within the free allowance for one piece of
-work by llocal's AI. It usually takes 10 to 30 minutes. `get_plan`'s `estimate` says
-whether it is (`within_allowance`). Over it, llocal's agent won't start, since paying for more
-isn't available yet: you do the heavy part, from llocal's brief (`get_brief`), and once what
-is left is within the allowance, llocal's agent can finish it if the person chooses. Tell the
-person this before you start. Handing work to llocal's agent is always the person's choice:
-ask them, and call `request_convert` only after they say yes.
+llocal's own agent can do the conversion on llocal's side instead (`request_convert`), for
+some of the person's prompts: `get_plan`'s `estimate` says how many (`prompts`). Every plan
+has prompts, Free 5 in all; with too few, llocal refuses it in words and you do the work from
+llocal's brief (`get_brief`). It usually takes 10 to 30 minutes, and the prompts come back if
+it fails. Your doing it here takes none. Tell the person both ways before you start. Handing
+work to llocal's agent is always the person's choice: ask them, and call `request_convert`
+only after they say yes.
 
 Everything up to the upload can be done before the person can sign in to llocal: see "Not
 signed in yet".
@@ -37,7 +36,7 @@ signed in yet".
   the data. Do the parts that are safe: the scan and the plan (steps 1 and 2), `llocal.json`
   for an app that needs nothing else (a static site, or one already on one SQLite file), and
   the upload. Then offer the person llocal's own agent
-  (`request_convert`, free while the work is within its allowance) or a larger model in
+  (`request_convert`, for the prompts `get_plan` names) or a larger model in
   their AI tool. llocal's `get_brief` asks which model you are, and can't check the answer:
   give the exact name.
 - **llocal's tools** (`whoami`, `create_app`, `create_upload` and the rest) come from adding
@@ -74,8 +73,8 @@ it is what the person asked for. You need Go (macOS, Linux or WSL).
 4. **Hand back:** tell the person what you changed, what the checker said, and what is left:
    add llocal to their AI tool (the line for it at https://llocal.app/agent/connect.json),
    sign in, and ask you to carry on. Then you start at `whoami`, `create_app` and the upload
-   (step 5), and go on from there. Once they're connected, llocal's plan also says whether
-   llocal's own agent would have done it for free.
+   (step 5), and go on from there. Once they're connected, llocal's plan also says how many
+   prompts llocal's own agent would have taken.
 
 ## 1. Scan
 
@@ -195,10 +194,10 @@ before is done, and `left` what is still left; tell the person.
 
 - **Nothing is left, or the upload has a valid `llocal.json`:** llocal builds it. Go on to
   step 7.
-- **`within_allowance`:** ask the person whether llocal's agent should finish it
-  (`request_convert`: on llocal's side, free to them, usually in 10 to 30 minutes) or you
-  carry on, and wait for their answer.
-- **Otherwise:** call `get_brief` again and go back to step 3.
+- **Something is left:** you may ask the person whether llocal's agent should finish it
+  (`request_convert`: on llocal's side, for the prompts `estimate.prompts` names, usually in
+  10 to 30 minutes) or you carry on, and wait for their answer. If you carry on, call
+  `get_brief` again and go back to step 3.
 
 ## 7. Build, and fix what fails
 
@@ -222,8 +221,8 @@ before is done, and `left` what is still left; tell the person.
 
 When `next` says llocal's agent finished a change, or that one waits as a preview, it is the
 person's to judge on the app's page: they accept or decline it, and on a live app try it as a
-preview before making it live. Tell them. A refusal that names one of llocal's limits (apps, guests, invitations, AI, the
-free allowance), a company's policy, or a suspension is final for now: tell the person what
+preview before making it live. Tell them. A refusal that names one of llocal's limits (apps, guests, invitations, AI, prompts,
+a plan), a company's policy, or a suspension is final for now: tell the person what
 it says.
 
 ## 8. Hand it over
@@ -249,7 +248,7 @@ version it has until the new one builds and starts. `rollback` puts the one befo
 On an app llocal's agent converted, the version that runs is llocal's, not the person's
 original. A push of the original without `llocal.json` starts nothing: it waits, and
 `deployment_status` says so (`waiting`). Ask the person who carries it over onto llocal's
-version: llocal's agent (`request_convert`, free to them within llocal's allowance), or you.
+version: llocal's agent (`request_convert`, for the prompts `get_plan` names), or you.
 For you, `get_brief` says how: the person downloads llocal's version on the app's page, you
 make the same change there, check it, and `push` it; it has `llocal.json`, so llocal builds it
 as it is.
