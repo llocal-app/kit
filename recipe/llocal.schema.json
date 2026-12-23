@@ -84,6 +84,11 @@
         }
       },
       "description": "What a person may be in the app. llocal gives them out to people and groups; the app's owners hold every one; the identity carries those a person holds. The app has no roles screen of its own."
+    },
+    "link_roles": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The roles, from roles, that a linked app's call holds when nobody is present. An app that names none takes no such call."
     }
   }
 }

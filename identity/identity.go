@@ -1,8 +1,9 @@
 // Package identity is the X-LLocal-Identity token the gateway adds to every request it
 // forwards to an app for a signed-in person, or for their AI agent, the X-LLocal-Schedule
-// token it adds to each call it makes on the app's timetable, and the X-LLocal-People token
-// on its call that tells the app who may open it: JWTs signed with Ed25519 (alg EdDSA), each
-// of its own type, checked against the public keys the runner hands the app in LLOCAL_JWKS.
+// token it adds to each call it makes on the app's timetable, the X-LLocal-People token on its
+// call that tells the app who may open it, and the X-LLocal-Machine token on a call from a
+// linked app with nobody present: JWTs signed with Ed25519 (alg EdDSA), each of its own type,
+// checked against the public keys the runner hands the app in LLOCAL_JWKS.
 package identity
 
 import (
@@ -25,6 +26,7 @@ const (
 	Header         = "X-LLocal-Identity"
 	ScheduleHeader = "X-LLocal-Schedule"
 	PeopleHeader   = "X-LLocal-People"
+	MachineHeader  = "X-LLocal-Machine"
 	// PeoplePath is where llocal sends an app the people who may open it.
 	PeoplePath = "/_llocal/people"
 )
@@ -38,6 +40,7 @@ const (
 	identityType = "JWT"
 	scheduleType = "llocal-schedule+jwt"
 	peopleType   = "llocal-people+jwt"
+	machineType  = "llocal-machine+jwt"
 )
 
 type Claims struct {
@@ -57,6 +60,29 @@ type Claims struct {
 	// Roles are the names of the app's roles (llocal.json) the person holds: every one for an
 	// owner, the default for someone given none. None in an app that declares none.
 	Roles []string `json:"roles,omitempty"`
+	// ID names this token among those llocal issued. An app sends the token back to call a
+	// linked app as the person.
+	ID string `json:"jti,omitempty"`
+	// Via is the slug of the linked app the call came through, on a call another app made for
+	// the person.
+	Via string `json:"via,omitempty"`
+	// Cause is what set off a linked app's call (link.Next).
+	Cause string `json:"cause,omitempty"`
+	// Search: llocal is searching the app for the person, who is in another of their apps. It
+	// opens only the tool named search.
+	Search bool `json:"search,omitempty"`
+}
+
+// Machine is a linked app's call with nobody present: to the app at Audience, its host name,
+// from the app whose slug is App, holding Roles, which the called app gives linked apps
+// (llocal.json's link_roles). It has no sub, so no identity check takes it for a person.
+type Machine struct {
+	Audience string   `json:"aud"`
+	App      string   `json:"app"`
+	Roles    []string `json:"roles"`
+	Cause    string   `json:"cause"`
+	IssuedAt int64    `json:"iat"`
+	Expires  int64    `json:"exp"`
 }
 
 // Schedule is a call llocal makes on an app's timetable: to the app at Audience, its host
@@ -132,8 +158,9 @@ func (k Keys) JWKS() []byte {
 
 // Set puts c on a request the gateway forwards to an app: the signed token, and the plain
 // headers a kept app reads, with the name, each group and the agent percent-encoded.
-// X-LLocal-Owner is there only for an owner, X-LLocal-Agent only on an agent's call, and
-// X-LLocal-Roles (role names, comma-separated) only for someone who holds one.
+// X-LLocal-Owner is there only for an owner, X-LLocal-Agent only on an agent's call,
+// X-LLocal-Via only on a call through a linked app, and X-LLocal-Roles (role names,
+// comma-separated) only for someone who holds one.
 func Set(h http.Header, kid string, key ed25519.PrivateKey, c Claims) {
 	groups := make([]string, len(c.Groups))
 	for i, g := range c.Groups {
@@ -150,6 +177,9 @@ func Set(h http.Header, kid string, key ed25519.PrivateKey, c Claims) {
 	if c.Agent != "" {
 		h.Set("X-LLocal-Agent", url.PathEscape(c.Agent))
 	}
+	if c.Via != "" {
+		h.Set("X-LLocal-Via", c.Via)
+	}
 	if len(c.Roles) > 0 {
 		h.Set("X-LLocal-Roles", strings.Join(c.Roles, ","))
 	}
@@ -165,6 +195,10 @@ func SignSchedule(kid string, key ed25519.PrivateKey, s Schedule) string {
 
 func SignPeople(kid string, key ed25519.PrivateKey, p People) string {
 	return sign(kid, key, peopleType, p)
+}
+
+func SignMachine(kid string, key ed25519.PrivateKey, m Machine) string {
+	return sign(kid, key, machineType, m)
 }
 
 func sign(kid string, key ed25519.PrivateKey, typ string, payload any) string {
@@ -227,6 +261,22 @@ func VerifyPeople(keys Keys, token, audience string, body []byte, now time.Time)
 		return errors.New("token expired")
 	}
 	return nil
+}
+
+// VerifyMachine checks the token on a linked app's call with nobody present: its signature,
+// that it was made for audience (the app's host name) and that it has not expired.
+func VerifyMachine(keys Keys, token, audience string, now time.Time) (Machine, error) {
+	var m Machine
+	if err := verify(keys, token, machineType, &m); err != nil {
+		return m, err
+	}
+	switch {
+	case m.Audience != audience:
+		return m, fmt.Errorf("token is for %q, not %q", m.Audience, audience)
+	case now.Unix() >= m.Expires:
+		return m, errors.New("token expired")
+	}
+	return m, nil
 }
 
 // Digest is the SHA-256 of body, in hex.

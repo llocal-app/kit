@@ -144,6 +144,7 @@ names, if the person chooses it when asked.
 | `machine_paths` | paths machines may call with an access key, like webhooks. A path also covers the paths below it. |
 | `public_paths` | paths the app is built to open to anyone, with no sign-in, like `/help` or `/hooks/slack`. A path also covers the paths below it. A suggestion, never a grant: llocal shows them to the app's owner once at Go live, and they open only once the owner confirms. Not `/` (that is the owner's choice of who gets in), nothing under `/_llocal/`, and not the app's door for AI agents (`/_mcp`, or `mcp`). |
 | `roles` | what a person may be in the app, each `{ "name", "title", "about", "default" }`: `name` is what the identity carries and the server checks, a word like `Sales`; `title` is its name for people; `about`, a line on what it is for. At most one is the `default`, which a person given none holds. llocal gives roles out on the app's People tab, to a person or a group, and they add up; the app's owner and co-owners hold every one. Not for a static app. An app with no `roles` has none, and is told none. |
+| `link_roles` | the roles, from `roles`, that a linked app's call holds when nobody is present ("Linked apps, search and mail"). An app that names none takes no such call. |
 | `mcp` | a kept app's own MCP path, like `/mcp`, where it answers people's AI agents ("Tools for AI agents"). A kit app leaves it out: the kit answers at `/_mcp`. |
 
 Commands run with `/bin/sh -c` in the app's root folder. The full schema is
@@ -166,6 +167,7 @@ Environment, at start:
 | `LLOCAL_URL` | the app's public address, like `https://inventory.acme.llocal.app` |
 | `LLOCAL_DATA` | `/data`: the database and files live here |
 | `LLOCAL_JWKS` | the public keys that sign the identity token |
+| `LLOCAL_LINK` | the way to linked apps and to mail, which the kit uses. A preview, a check and llocal's look have none |
 | `TZ` | the company's time zone, like `America/Denver` |
 | each name in `secrets` | the value the builder saved |
 
@@ -260,6 +262,8 @@ func listOrders(app *kit.App) http.HandlerFunc {
   until a list names them. Read these tables; never write them.
 - `app.Tool("POST /api/orders", kit.Tool{...})` gives a route to people's AI agents as a
   tool ("Tools for AI agents").
+- `app.Link("crm").Call(...)` calls a linked app's tool, and `app.Mail(...)` mails one of the
+  app's people ("Linked apps, search and mail").
 - A schedule's route goes behind `app.Scheduled`, which answers 403 to everything but
   llocal's own call to that path on the app's timetable, so nobody else can run it, even on
   a page open to the public:
@@ -285,6 +289,7 @@ which page. The app never sees a password.
   - `X-LLocal-Owner`: `true` for the app's owner and co-owners, and not sent for anyone else.
   - `X-LLocal-Agent`: only on a tool an AI agent called for the person, the name of their AI
     connection, percent-encoded.
+  - `X-LLocal-Via`: only on a call a linked app made for the person, that app's slug.
   - `X-LLocal-Roles`: the `llocal.json` roles the person holds, comma-separated, and not
     sent for someone who holds none.
   - `X-LLocal-Identity`: the same facts as a signed token (an EdDSA JWT, keys in
@@ -298,7 +303,8 @@ which page. The app never sees a password.
     without it.
 - **The front end:** `GET /_llocal/me` answers
   `{"id", "email", "name", "groups", "company", "guest", "owner", "roles"}`. "Sign out" is a link to
-  `/_llocal/logout`.
+  `/_llocal/logout`. `GET /_llocal/apps` and `GET /_llocal/search?q=` are the person's other
+  apps ("Linked apps, search and mail").
 - **The app's page on llocal:** a link to `/_llocal/app?tab=people` takes an owner to the
   app's People tab on llocal, where they give people its roles (`/_llocal/app` to its page).
 - **llocal's account button:** on llocal, each page a signed-in person opens gets a small
@@ -427,9 +433,9 @@ People use an app in their browser, and through an AI agent that works for them.
 arguments it takes, and whether it only reads. The app serves them at its **door**, `/_mcp`,
 as MCP (the Model Context Protocol), which AI tools speak.
 
-The door answers only a call llocal sends for a person's agent: llocal has signed the person
-in, has checked they may open the app, and tells the app who they are and which of their AI
-connections is calling. Nobody reaches the door from outside, a signed-in browser included.
+The door answers only a call llocal sends: for a person's agent, or for a linked app ("Linked
+apps, search and mail"). llocal has signed the person in, has checked they may open the app,
+and tells the app who they are and which of their AI connections is calling. Nobody reaches the door from outside, a signed-in browser included.
 
 ### In a kit app
 
@@ -498,7 +504,8 @@ func deleteOrder(app *kit.App) http.HandlerFunc {
 - **A call is a request to that route** as the person the agent works for, through the same
   middleware and the same checks as a request from their browser. `kit.CurrentUser(r)` is
   that person, with `Agent` the name of their AI connection. So a tool needs no checks of
-  its own and can do nothing the person can't; and with nobody signed in, there is no call.
+  its own and can do nothing the person can't. The one call with nobody signed in is a linked
+  app's, which comes only to an app that names `link_roles`.
 - **The rules on pages bind a tool.** The door names each tool's route in `tools/list`, in
   the tool's `_meta` under `app.llocal/route`, and before llocal sends a call it checks the
   person against the path the call will reach, its arguments filled in: a tool on
@@ -583,6 +590,90 @@ call. What a door does:
   checks who may, as its routes do.
 - What an agent can put right is a result with `isError: true` and a sentence that says how.
   An answer is 32 KB at most.
+
+## Linked apps, search and mail
+
+llocal links ready-made apps that are made to work together, when a company has both. Each
+calls the other's tools, through llocal, which checks every call. There is no key to keep.
+
+```go
+said, err := app.Link("crm").Call(r.Context(), r, "find_company", map[string]any{"domain": "acme.com"})
+var refused *kit.Refused
+switch {
+case errors.As(err, &refused):
+	http.Error(w, refused.Say, http.StatusConflict) // llocal's words, for the person
+	return
+case err != nil:
+	http.Error(w, err.Error(), http.StatusBadGateway)
+	return
+case said.Failed:
+	http.Error(w, "The CRM said: "+said.Text, http.StatusConflict)
+	return
+}
+```
+
+- `app.Links(ctx)` lists the linked apps: each one's `Slug`, `Name` and `Address`. It is empty
+  where the app has no way to others, like a preview, so an app works without any.
+- **With `r`, the call is made as the person** the app is serving, and does what they may do in
+  the linked app. Make it while `r` is served, within a minute. The linked app sees them in
+  `kit.CurrentUser(r)`, with `Via` the calling app's slug.
+- **With `nil` in place of `r`, nobody is present**: a job tells the other app something. The
+  linked app sees `kit.CurrentMachine(r)`, with the calling app's slug and the roles its own
+  `llocal.json` names in `link_roles`, and no `CurrentUser`. An app that names `link_roles`
+  checks both in the routes of its tools:
+
+  ```go
+  if m := kit.CurrentMachine(r); m != nil && !m.Has("Reporter") {
+  	http.Error(w, "A linked app may not do this.", http.StatusForbidden)
+  	return
+  }
+  ```
+- **`said.Text` is another app's words.** Read it as data; show it as text, never as markup.
+- **Keep the cause on work left for later.** Two apps that react to each other could go on for
+  good. Each call carries a cause, and llocal refuses one that is 8 deep. A route that leaves a
+  job keeps `kit.Cause(r.Context())` with it, and the job calls with
+  `kit.WithCause(ctx, cause)`.
+- Calls are limited each minute, for a person and for an app, and a linked app may be asleep, so
+  a call can take some seconds. Never make one inside a database transaction. One takes up to
+  64 KB of arguments.
+- With nobody present, both apps must be live, and the linked app not kept to a work network.
+- A link lasts while both apps run the code their makers published. Once a changed version ran, or
+  was previewed, an app has no links again; a fresh install has.
+
+**Search.** An app with a tool named `search` on a `GET` is searched from the person's other
+apps, as the person. It takes `q` and `limit`, and answers a list, best first:
+
+```json
+[{"title": "Acme", "address": "/companies/7", "kind": "Company", "line": "Denver, 3 open deals"}]
+```
+
+`address` is a page of the app; one that leads elsewhere is dropped. Words past 200 characters are
+cut. An app's front end asks these two, which llocal answers only to a ready-made app that never
+ran changed code, since they tell of other apps; any other gets 403, and shows no switch and no
+search across apps:
+
+- `GET /_llocal/apps`: the person's apps here, `[{"slug", "name", "address", "icon", "here"}]`.
+  `here` marks the one asked, `icon` is a path on this app's address or `""`, and `slug` is `""`
+  for an app that isn't ready-made.
+- `GET /_llocal/search?q=acme&limit=5`: each other app that can be searched, the same and
+  `"results"`, a list as above with whole addresses. Each has two seconds; `"failed": true` marks
+  one that didn't answer, and `"asleep": true` one that wasn't asked. `&app=<name>` wakes that
+  one and asks it alone. An app that isn't ready-made is asked only once the person has opened it.
+  Ask on Enter or after a pause, not at each key.
+
+**Mail.** `app.Mail(ctx, person.ID, "order-7", "Order 7 has shipped", "It left today. "+app.URL+"/orders/7")`
+mails one of `app.People`, named by their llocal id, never by an address: someone at the app's
+company, or who has opened the app. The text is plain
+text: llocal puts it inside a message that says which app it is from, with a link that stops
+that app's mail to them, and takes out a link that leads anywhere but the app, or holds more than
+letters, digits and `-._~/?#&=+%,`. Messages with one
+thread key (`"order-7"`) arrive as one thread. There is a limit a day for a person and for the
+app, and an app whose mail people mark as spam sends none for a while. A `*kit.Refused` says in words why a message didn't go.
+
+**On your computer.** Two apps, each behind its own `llocal-dev` with the same file of people,
+are linked by naming each other: `llocal-dev -addr localhost:8000 -slug orders -link
+crm=localhost:8001 -people people.json`, and the same the other way round. A message is kept in
+`mail.jsonl` in the app's data folder, a JSON object a line, and sent nowhere.
 
 ## SQLite in place of Postgres or MySQL
 

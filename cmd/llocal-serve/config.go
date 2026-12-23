@@ -21,6 +21,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"llocal.app/kit/cmd/internal/siblings"
 )
 
 // config is llocal-serve's one file: the one person, their password, the keys and tokens
@@ -44,8 +46,12 @@ type config struct {
 	// Keys open the app's machine_paths, and Tokens its door for AI agents.
 	Keys   []secret `json:"keys,omitempty"`
 	Tokens []secret `json:"tokens,omitempty"`
+	// Linked are the apps linked to this one, each with the token its own llocal-serve made:
+	// kept as it is, since every call to the app carries it.
+	Linked []siblings.Sibling `json:"linked,omitempty"`
+	Mail   *mailServer        `json:"mail,omitempty"`
 	// Links each sign a browser in once, until they lapse (newLink).
-	Links []link `json:"links,omitempty"`
+	Links []signInLink `json:"links,omitempty"`
 	// SigningKey is the Ed25519 seed llocal-serve signs the app's identities with.
 	SigningKey string `json:"signing_key"`
 }
@@ -56,8 +62,8 @@ type secret struct {
 	Hash string `json:"sha256"`
 }
 
-// link is a one-time way in, kept as its SHA-256, good until Until (Unix seconds).
-type link struct {
+// signInLink is a one-time way in, kept as its SHA-256, good until Until (Unix seconds).
+type signInLink struct {
 	Hash  string `json:"sha256"`
 	Until int64  `json:"until"`
 }
@@ -68,7 +74,7 @@ const linkLife = 15 * time.Minute
 // newLink adds a link and returns its secret, shown once. Lapsed links go.
 func (c *config) newLink(now time.Time) string {
 	shown, s := newSecret("")
-	c.Links = append(slices.DeleteFunc(c.Links, func(l link) bool { return l.Until <= now.Unix() }), link{s.Hash, now.Add(linkLife).Unix()})
+	c.Links = append(slices.DeleteFunc(c.Links, func(l signInLink) bool { return l.Until <= now.Unix() }), signInLink{s.Hash, now.Add(linkLife).Unix()})
 	return shown
 }
 
@@ -125,6 +131,11 @@ func (c *config) validate(file string) error {
 	all := append(slices.Clone(c.Keys), c.Tokens...)
 	for _, l := range c.Links {
 		all = append(all, secret{"a link", l.Hash})
+	}
+	for _, l := range c.Linked {
+		if _, err := siblingAt(l.Address); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
 	}
 	for _, s := range all {
 		if h, err := hex.DecodeString(s.Hash); err != nil || len(h) != sha256.Size {

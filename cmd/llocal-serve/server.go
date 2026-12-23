@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"llocal.app/kit/cmd/internal/run"
+	"llocal.app/kit/cmd/internal/siblings"
 	"llocal.app/kit/identity"
 	"llocal.app/kit/recipe"
 )
@@ -62,6 +63,7 @@ type server struct {
 	app      *url.URL
 	loopback bool
 	proxy    *httputil.ReverseProxy
+	links    *siblings.Door
 	ready    atomic.Bool
 	// sessionName and deviceName are this instance's cookies' names.
 	sessionName, deviceName string
@@ -100,6 +102,8 @@ type forward struct {
 	path   string
 	from   client
 	claims *identity.Claims
+	// linked is who a linked app's call is for, in place of claims.
+	linked *siblings.Caller
 	door   bool
 }
 
@@ -113,6 +117,7 @@ func newServer(file string, c *config, rec *recipe.Recipe, u, app *url.URL, loop
 	}
 	s := &server{file: file, rec: rec, url: u, origin: u.Scheme + "://" + u.Host, key: key, app: app, loopback: loopback, c: c, seen: seen, used: map[string]bool{}, sessionName: sessionCookie + "_" + c.ID[2:10]}
 	s.deviceName = s.sessionName + "_device"
+	s.links = s.door()
 	s.tries.by = map[string]*tries{}
 	s.proxy = &httputil.ReverseProxy{Rewrite: s.rewrite, ModifyResponse: s.modify, ErrorHandler: s.down}
 	return s
@@ -185,12 +190,18 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case door != "" && under(lp, door):
 		token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		t, ok := match(c.Tokens, token)
+		caller, linked := siblings.From(r.Header)
 		switch {
 		case !bearer || !ok:
 			w.Header().Set("WWW-Authenticate", `Bearer realm="llocal-serve"`)
 			writeJSON(w, http.StatusUnauthorized, "the app's tools take a token from llocal-serve token, as Authorization: Bearer")
 		case !isSafe(r) && !s.ownPage(r):
 			writeJSON(w, http.StatusForbidden, "another site started this request")
+		case linked && caller.Nobody && len(s.rec.LinkRoles) == 0:
+			writeJSON(w, http.StatusForbidden, "it takes no calls with nobody present: its llocal.json names no link_roles")
+		case linked:
+			caller.Via = t.Name
+			s.forward(w, r, forward{path: p, from: from, linked: &caller, door: true})
 		default:
 			who := s.owner(c, t.Name)
 			s.forward(w, r, forward{path: p, from: from, claims: &who, door: true})
@@ -246,6 +257,15 @@ func (s *server) reserved(w http.ResponseWriter, r *http.Request, c *config, fro
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(map[string]any{"id": o.Subject, "email": o.Email, "name": o.Name, "groups": o.Groups, "company": o.Company, "guest": o.Guest, "owner": o.Owner, "roles": append([]string{}, o.Roles...)})
+	case "/_llocal/apps", "/_llocal/search":
+		switch {
+		case !in:
+			writeJSON(w, http.StatusUnauthorized, "signed out")
+		case p == "/_llocal/apps":
+			s.links.Apps(w)
+		default:
+			s.links.Search(w, r, siblings.Caller{})
+		}
 	default:
 		s.refuse(w, r, http.StatusNotFound, "Nothing here", `<a class="button" href="/">Open the app</a>`)
 	}
@@ -568,12 +588,16 @@ func (s *server) rewrite(pr *httputil.ProxyRequest) {
 	out.Header.Set("X-Real-Ip", f.from.ip.String())
 	out.Header.Set("X-Forwarded-Proto", proto)
 	out.Header.Set("X-Forwarded-Host", s.url.Host)
-	if f.claims != nil {
-		c, now := *f.claims, time.Now()
-		c.IssuedAt, c.Expires = now.Unix(), now.Add(time.Minute).Unix()
-		identity.Set(out.Header, kid, s.key, c)
+	switch {
+	case f.linked != nil:
+		s.signCaller(out.Header, s.config(), *f.linked)
+	case f.claims != nil:
+		s.sign(out.Header, *f.claims)
 	}
 }
+
+// keys are what the app checks llocal-serve's signature with.
+func (s *server) keys() identity.Keys { return identity.Keys{kid: s.key.Public().(ed25519.PublicKey)} }
 
 // ours: one of llocal-serve's cookies.
 func ours(name string) bool {

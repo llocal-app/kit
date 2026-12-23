@@ -59,6 +59,9 @@ type Recipe struct {
 	// Roles are what a person may be in the app. llocal gives them out, and the identity
 	// carries the ones each person holds.
 	Roles []Role `json:"roles,omitempty"`
+	// LinkRoles are the roles a linked app's call holds when nobody is present. An app that
+	// names none takes no such call.
+	LinkRoles []string `json:"link_roles,omitempty"`
 }
 
 // Role is one thing a person may be in an app, like Sales or Manager.
@@ -235,6 +238,11 @@ func (r *Recipe) validate() error {
 	}
 	if defaults > 1 {
 		return fmt.Errorf("at most one role is the default, which a person given none holds")
+	}
+	for _, name := range r.LinkRoles {
+		if !slices.ContainsFunc(r.Roles, func(o Role) bool { return o.Name == name }) {
+			return fmt.Errorf("link_roles names %q, which isn't one of roles", name)
+		}
 	}
 	door := strings.ToLower(r.DoorPath())
 	for _, p := range r.PublicPaths {

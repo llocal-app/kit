@@ -17,7 +17,13 @@
 //
 // Once a kit app is up, it is told about them all, as llocal tells it everyone who may open it.
 //
+// Two apps, each behind its own llocal-dev with the same people, are linked by naming each
+// other (-link), as llocal links them: each calls the other's tools as the same test person, or
+// with nobody present, and GET /_llocal/apps and /_llocal/search answer for both. A message the
+// app sends a person is kept in the data folder's mail.jsonl, a line each, and sent nowhere.
+//
 //	llocal-dev [-addr localhost:8000] [-data dir] [-email a@b.c] [-name "Dev Person"] [-groups a,b] [-owner=false] [-people people.json]
+//	           [-slug notes] [-link crm=localhost:8001]
 package main
 
 import (
@@ -25,20 +31,17 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"html"
 	"log"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"llocal.app/kit/cmd/internal/run"
+	"llocal.app/kit/cmd/internal/siblings"
 	"llocal.app/kit/identity"
 	"llocal.app/kit/recipe"
 )
@@ -50,6 +53,16 @@ func main() {
 	name := flag.String("name", "Dev Person", "the test person's name")
 	groups := flag.String("groups", "", "the test person's groups, comma-separated")
 	owner := flag.Bool("owner", true, "the test person owns the app; -owner=false to try it as someone who doesn't")
+	slug := flag.String("slug", "", "what linked apps call this one (default: the folder's name)")
+	var linked []siblings.Sibling
+	flag.Func("link", "an app linked to this one, another llocal-dev on this computer, like crm=localhost:8001; may be given again", func(v string) error {
+		name, at, ok := strings.Cut(v, "=")
+		if !ok {
+			return fmt.Errorf("it is a slug and an address, like crm=localhost:8001")
+		}
+		linked = append(linked, siblings.Sibling{Slug: name, Address: "http://" + at})
+		return nil
+	})
 	file := flag.String("people", "", "a JSON file of test people to switch between, each a name, an email, owner, roles and groups")
 	flag.Parse()
 
@@ -71,12 +84,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	wd, err := os.Getwd()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *slug == "" {
+		*slug = filepath.Base(wd)
+	}
 	if *data == "" {
 		cache, err := os.UserCacheDir()
-		if err != nil {
-			log.Fatal(err)
-		}
-		wd, err := os.Getwd()
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -85,13 +101,6 @@ func main() {
 	if err := os.MkdirAll(*data, 0o755); err != nil {
 		log.Fatal(err)
 	}
-
-	pub, key, _ := ed25519.GenerateKey(nil)
-	app := run.Start([]string{rec.Build, rec.Migrate, rec.Start},
-		"LLOCAL_URL=http://"+*addr,
-		"LLOCAL_DATA="+*data,
-		"LLOCAL_JWKS="+string(identity.Keys{"dev": pub}.JWKS()),
-	)
 
 	people := []testPerson{{Name: *name, Email: *email, Owner: *owner, Groups: []string{}}}
 	if *groups != "" {
@@ -102,56 +111,17 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	// as is the test person a request comes from: the one the switch's cookie names.
-	as := func(r *http.Request) identity.Claims {
-		i := 0
-		if c, err := r.Cookie("llocal_dev_as"); err == nil {
-			i, _ = strconv.Atoi(c.Value)
-		}
-		return people[min(max(i, 0), len(people)-1)].claims(host, rec)
-	}
-	door := rec.DoorPath()
+	pub, key, _ := ed25519.GenerateKey(nil)
+	door := newDoor(*slug, *addr, host, *data, pub, people, linked)
+	app := run.Start([]string{rec.Build, rec.Migrate, rec.Start},
+		"LLOCAL_URL=http://"+*addr,
+		"LLOCAL_DATA="+*data,
+		"LLOCAL_JWKS="+string(identity.Keys{"dev": pub}.JWKS()),
+		"LLOCAL_LINK="+door.Listen(),
+	)
+
 	to := &url.URL{Scheme: "http", Host: app.Addr}
-	mux := http.NewServeMux()
-	mux.Handle("/", &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-		r.SetURL(to)
-		run.Strip(r.Out.Header)
-		now := time.Now()
-		p := r.In.URL.Path
-		if r.In.Method == http.MethodPost && slices.ContainsFunc(rec.Schedules, func(s recipe.Schedule) bool { return s.Path == p }) {
-			r.Out.Header.Set(identity.ScheduleHeader, identity.SignSchedule("dev", key, identity.Schedule{Audience: host, Path: p, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
-			return
-		}
-		c := as(r.In)
-		c.IssuedAt, c.Expires = now.Unix(), now.Add(time.Minute).Unix()
-		if door != "" && (p == door || strings.HasPrefix(p, door+"/")) {
-			c.Agent = "llocal-dev"
-		}
-		identity.Set(r.Out.Header, "dev", key, c)
-	}})
-	mux.HandleFunc("/_llocal/", http.NotFound)
-	mux.HandleFunc("GET /_llocal/me", func(w http.ResponseWriter, r *http.Request) {
-		p := as(r)
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"id": p.Subject, "email": p.Email, "name": p.Name, "groups": p.Groups, "company": p.Company, "guest": p.Guest, "owner": p.Owner, "roles": p.Roles})
-	})
-	mux.HandleFunc("/_llocal/logout", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("llocal-dev keeps everyone signed in as " + as(r).Name + ". On llocal, this signs the person out; here, switch person at /_llocal/switch.\n"))
-	})
-	mux.HandleFunc("GET /_llocal/switch", func(w http.ResponseWriter, r *http.Request) {
-		if to := r.URL.Query().Get("to"); to != "" {
-			http.SetCookie(w, &http.Cookie{Name: "llocal_dev_as", Value: to, Path: "/"})
-			http.Redirect(w, r, "/", http.StatusFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, "<!doctype html><meta name=viewport content='width=device-width'><title>Switch person</title><ul>")
-		for i, p := range people {
-			c := p.claims(host, rec)
-			fmt.Fprintf(w, "<li><a href='?to=%d'>%s</a> %s</li>", i, html.EscapeString(p.Name), html.EscapeString(strings.Join(c.Roles, ", ")))
-		}
-		fmt.Fprint(w, "</ul>")
-	})
+	f := &front{rec: rec, key: key, host: host, app: to, people: people, links: door}
 	go func() {
 		app.Ready(rec)
 		if rec.Shape != "standard" {
@@ -170,10 +140,10 @@ func main() {
 	if len(people) > 1 {
 		log.Printf("switch to another of the %d test people at http://%s/_llocal/switch", len(people), *addr)
 	}
-	if door != "" {
-		log.Printf("its tools, for an AI agent to use as the test person, are at http://%s%s (MCP). To add them to Claude Code: claude mcp add --transport http dev http://%s%s", *addr, door, *addr, door)
+	if at := rec.DoorPath(); at != "" {
+		log.Printf("its tools, for an AI agent to use as the test person, are at http://%s%s (MCP). To add them to Claude Code: claude mcp add --transport http dev http://%s%s", *addr, at, *addr, at)
 	}
-	log.Fatal(http.Serve(ln, mux))
+	log.Fatal(http.Serve(ln, f.handler()))
 }
 
 // testPerson is one of the people llocal-dev signs in as.
@@ -184,6 +154,8 @@ type testPerson struct {
 	Roles  []string `json:"roles"`
 	Groups []string `json:"groups"`
 }
+
+func (p testPerson) id() string { return "u_dev_" + p.Email }
 
 func readPeople(file string, rec *recipe.Recipe) ([]testPerson, error) {
 	data, err := os.ReadFile(file)
@@ -219,6 +191,6 @@ func (p testPerson) claims(host string, rec *recipe.Recipe) identity.Claims {
 	case len(roles) == 0 && def != "":
 		roles = []string{def}
 	}
-	return identity.Claims{Subject: "u_dev_" + p.Email, Audience: host, Email: p.Email, Name: p.Name, Groups: append([]string{}, p.Groups...),
+	return identity.Claims{Subject: p.id(), Audience: host, Email: p.Email, Name: p.Name, Groups: append([]string{}, p.Groups...),
 		Company: "c_dev", Owner: p.Owner, Roles: roles}
 }

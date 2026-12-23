@@ -224,7 +224,8 @@ all, as `app.People`:
 
 The app gets a free port of its own, so several apps can run side by side, each with its own `-addr`. When the
 app stops, `llocal-dev` stops with it. Its data stays between runs, in a folder named after the app's folder that
-`llocal-dev` prints; `-data` picks another.
+`llocal-dev` prints; `-data` picks another. `-link crm=localhost:8001` links it to another app behind its own
+`llocal-dev`, so each can call the other's tools.
 
 </details>
 
@@ -264,6 +265,10 @@ declares. `llocal-serve` also:
 - opens `machine_paths` to a request with a key in `X-LLocal-Key`: `llocal-serve key` makes one, shown once,
 - opens the app's tools at `/_mcp` to an AI agent with a token as `Authorization: Bearer`: `llocal-serve token`
   makes one, shown once, and prints the line that adds it to Claude Code,
+- links the app to one another `llocal-serve` runs, so it can call its tools: `llocal-serve connect crm
+  https://crm.example.com` reads from standard input the token `llocal-serve token` made there,
+  which gives full use of that app's tools, as its owner,
+- mails you what the app sends you, through the mail server `llocal-serve mail` names,
 - refuses anything another site started that would change something.
 
 The app gets `HOST=127.0.0.1` and a port of its own, and must listen there: a kit app does. An app that listens
@@ -273,8 +278,9 @@ That covers the app's own port only: an app that opens other ports is its owner'
 
 Its config and the app's data live under one folder: `llocal-serve/<the app's folder name>` in your config
 folder, or `-dir`, with the config in `config/` and the app's data in `app/data/`, apart. The config holds the
-password's hash, the keys' and tokens' hashes and the key it signs with, and only you may read it: `llocal-serve`
-won't start if others can. `llocal-serve forget <name>` removes a key or token, and
+password's hash, the keys' and tokens' hashes, the tokens of linked apps, the mail server's password and the key
+it signs with, and only you may read it: `llocal-serve`
+won't start if others can. `llocal-serve forget <name>` removes a key, a token or a linked app, and
 `llocal-serve set <setting> <value>` sets `name`, `email`, `url`, `proxy` or `plain_http`. The app's secrets come
 from the environment `llocal-serve` runs in.
 

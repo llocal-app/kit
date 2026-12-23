@@ -22,11 +22,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"llocal.app/kit/link"
 	"llocal.app/kit/recipe"
 )
 
-// Tool is one thing a person's AI agent can do in the app: one of the app's routes, named
-// and described for a model. App.Tool gives it to agents.
+// Tool is one thing a person's AI agent, or a linked app, can do in the app: one of the app's
+// routes, named and described for a model. App.Tool gives it to them.
 type Tool struct {
 	// Name is what an agent calls it by: lowercase letters, digits and underscores, like
 	// add_note.
@@ -58,15 +59,17 @@ type Tool struct {
 //	app.Tool("POST /api/notes", kit.Tool{Name: "add_note", Title: "Add a note",
 //		Description: "Adds a note, signed with the person's name.", Input: noteInput{}})
 //
-// The kit serves the tools as MCP at /_mcp, which answers only a person's agent, sent by
-// llocal. A mistake in a tool stops the app at start.
+// The kit serves the tools as MCP at /_mcp, which answers only a person's agent or a linked
+// app, sent by llocal. A linked app's call with nobody present has a CurrentMachine and no
+// CurrentUser. A tool named search is how llocal searches the app from the person's others
+// (STANDARD.md). A mistake in a tool stops the app at start.
 func (a *App) Tool(route string, t Tool) {
 	if err := a.addTool(route, t); err != nil {
 		log.Fatalf("tool %q: %v", t.Name, err)
 	}
 }
 
-// Reading says the request is a tool that reads, called by a person's AI agent: a write it
+// Reading says the request is a tool that reads, called through the app's door: a write it
 // makes with its context is refused. A route that records a person on their first visit
 // skips that here.
 func Reading(r *http.Request) bool { return r.Context().Value(readingKey{}) != nil }
@@ -88,7 +91,7 @@ type tool struct {
 
 // RouteMeta is the key, in a listed tool's _meta, of the route a call to it is a request to,
 // like "PATCH /api/items/{id}": its arguments fill the path's {names}.
-const RouteMeta = "app.llocal/route"
+const RouteMeta = link.RouteMeta
 
 const (
 	// protocol is the MCP revision the door speaks, in which every request stands alone.
@@ -222,8 +225,8 @@ func (a *App) bind() error {
 }
 
 // door serves the app's tools at /_mcp as MCP over Streamable HTTP, each POST answered by
-// itself with one JSON object. It answers only a person's AI agent: a request llocal sent
-// with who the person is and which agent of theirs is calling.
+// itself with one JSON object. It answers only what llocal sent it: a person's AI agent, a
+// linked app, for a person or with nobody present, and llocal's search for a person.
 func (a *App) door(next http.Handler) http.Handler {
 	checked := os.Getenv("LLOCAL_CHECK") != ""
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -232,13 +235,14 @@ func (a *App) door(next http.Handler) http.Handler {
 			return
 		}
 		u := CurrentUser(r)
+		forPerson := u != nil && (u.Agent != "" || u.Via != "" || searching(r))
 		switch {
 		case r.Method != http.MethodPost:
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "The app's tools take a POST for each call.", http.StatusMethodNotAllowed)
 			return
-		case u == nil || u.Agent == "":
-			http.Error(w, "The app's tools answer only a person's AI agent, which llocal sends.", http.StatusForbidden)
+		case !forPerson && CurrentMachine(r) == nil:
+			http.Error(w, "The app's tools answer only a person's AI agent or a linked app, which llocal sends.", http.StatusForbidden)
 			return
 		case r.Header.Get("Origin") != "" && r.Header.Get("Origin") != a.origin:
 			http.Error(w, "Another site started this request.", http.StatusForbidden)
@@ -250,6 +254,9 @@ func (a *App) door(next http.Handler) http.Handler {
 		a.rpc(w, r)
 	})
 }
+
+// searching: r is llocal's search for a person, which opens only the tool named search.
+func searching(r *http.Request) bool { return r.Context().Value(searchKey{}) != nil }
 
 // rpcError is a JSON-RPC error.
 type rpcError struct {
@@ -315,7 +322,7 @@ func (a *App) rpc(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{"tools": a.tools, "ttlMs": fresh, "cacheScope": "public"}
 	case "tools/call":
 		i := slices.IndexFunc(a.tools, func(t *tool) bool { return t.Name == m.Params.Name })
-		if i < 0 {
+		if i < 0 || searching(r) && (m.Params.Name != "search" || !a.tools[i].Annotations.Reads) {
 			reply(w, http.StatusOK, m.ID, nil, &rpcError{Code: -32602, Message: "Unknown tool: " + m.Params.Name})
 			return
 		}

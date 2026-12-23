@@ -2,7 +2,8 @@
 // environment, SQLite at $LLOCAL_DATA/app.db with migrations from db/migrations, files
 // under $LLOCAL_DATA/files, the front end from llocal.json's static folder, /healthz,
 // who is signed in from the gateway's identity token, with the roles they hold, everyone who
-// may open the app, and the app's tools for people's AI agents at /_mcp. See STANDARD.md.
+// may open the app, the app's tools for people's AI agents and linked apps at /_mcp, and the
+// way to the apps linked to it and to its people's mail. See STANDARD.md.
 package kit
 
 import (
@@ -38,6 +39,7 @@ type App struct {
 	// URL is the app's public address, like https://inventory.acme.llocal.app.
 	URL string
 
+	link     string
 	addr     string
 	static   string
 	keys     identity.Keys
@@ -66,6 +68,9 @@ type User struct {
 	// Agent is the name of the person's AI connection when the request is a tool an agent
 	// called for them, and "" when it came from their browser.
 	Agent string `json:"agent"`
+	// Via is the slug of the linked app the request came through, when one called a tool for
+	// them (App.Link), and "" when none did.
+	Via string `json:"via"`
 	// Roles are the names of llocal.json's roles the person holds (Has).
 	Roles []string `json:"roles"`
 }
@@ -127,6 +132,7 @@ func open() (*App, error) {
 		DB:       db,
 		Files:    files,
 		URL:      u.String(),
+		link:     os.Getenv("LLOCAL_LINK"),
 		addr:     net.JoinHostPort(os.Getenv("HOST"), os.Getenv("PORT")),
 		static:   rec.Static,
 		keys:     keys,
@@ -212,7 +218,7 @@ func (a *App) mount() {
 }
 
 // CurrentUser is the person signed in, or nil on paths that machines or the public reach. In
-// a tool an AI agent called, it is the person the agent works for.
+// a tool an AI agent or a linked app called for someone, it is that person.
 func CurrentUser(r *http.Request) *User {
 	u, _ := r.Context().Value(userKey{}).(*User)
 	return u
@@ -226,6 +232,16 @@ func JSON(w http.ResponseWriter, status int, v any) {
 
 func (a *App) identify(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if token := r.Header.Get(identity.MachineHeader); token != "" {
+			m, err := identity.VerifyMachine(a.keys, token, a.audience, time.Now())
+			if err != nil {
+				http.Error(w, "machine: "+err.Error(), http.StatusUnauthorized)
+				return
+			}
+			ctx := context.WithValue(r.Context(), machineKey{}, &Machine{App: m.App, Roles: m.Roles})
+			next.ServeHTTP(w, r.WithContext(WithCause(ctx, m.Cause)))
+			return
+		}
 		token := r.Header.Get(identity.Header)
 		if token == "" {
 			next.ServeHTTP(w, r)
@@ -236,13 +252,17 @@ func (a *App) identify(next http.Handler) http.Handler {
 			http.Error(w, "identity: "+err.Error(), http.StatusUnauthorized)
 			return
 		}
-		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest, Owner: c.Owner, Agent: c.Agent,
+		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest, Owner: c.Owner, Agent: c.Agent, Via: c.Via,
 			Roles: append([]string{}, c.Roles...)}
 		if err := a.know(r, u); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+		ctx := context.WithValue(context.WithValue(r.Context(), userKey{}, u), tokenKey{}, token)
+		if c.Search {
+			ctx = context.WithValue(ctx, searchKey{}, true)
+		}
+		next.ServeHTTP(w, r.WithContext(WithCause(ctx, c.Cause)))
 	})
 }
 
