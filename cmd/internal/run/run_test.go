@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"os"
 	"os/exec"
 	"slices"
@@ -138,3 +139,35 @@ func TestTell(t *testing.T) {
 		t.Errorf("told %+v", in)
 	}
 }
+
+// What goes on to the app ends at its length: Go's transport reads once more past the end, which fails if
+// the app's answer has begun by then, and cuts the answer off.
+func TestARequestEndsAtItsLength(t *testing.T) {
+	in := httptest.NewRequest("POST", "/api/notes", &sent{Reader: strings.NewReader("a note")})
+	in.ContentLength = 6
+	out := in.Clone(in.Context())
+	Whole(&httputil.ProxyRequest{In: in, Out: out})
+	b := make([]byte, 6)
+	if _, err := io.ReadFull(out.Body, b); err != nil || string(b) != "a note" {
+		t.Fatal(string(b), err)
+	}
+	in.Body.Close()
+	if _, err := out.Body.Read(make([]byte, 1)); err != io.EOF {
+		t.Error("the read past the end says", err)
+	}
+}
+
+// sent is a body as Go's server gives it: once closed, a read fails.
+type sent struct {
+	io.Reader
+	closed bool
+}
+
+func (s *sent) Read(b []byte) (int, error) {
+	if s.closed {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	return s.Reader.Read(b)
+}
+
+func (s *sent) Close() error { s.closed = true; return nil }

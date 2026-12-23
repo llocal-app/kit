@@ -567,6 +567,7 @@ func (s *server) rewrite(pr *httputil.ProxyRequest) {
 	out := pr.Out
 	out.URL.Path, out.URL.RawPath, out.Host = f.path, "", s.url.Host
 	run.Strip(out.Header)
+	run.Whole(pr)
 	if f.door {
 		out.Header.Del("Authorization")
 	}

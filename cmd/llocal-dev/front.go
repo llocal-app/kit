@@ -76,6 +76,7 @@ func (f *front) handler() http.Handler {
 	app := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(f.app)
 		run.Strip(r.Out.Header)
+		run.Whole(r)
 		p := r.In.URL.Path
 		if r.In.Method == http.MethodPost && slices.ContainsFunc(f.rec.Schedules, func(s recipe.Schedule) bool { return s.Path == p }) {
 			now := time.Now()
@@ -149,6 +150,7 @@ func (f *front) linked(w http.ResponseWriter, r *http.Request, who siblings.Call
 	(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(f.app)
 		run.Strip(r.Out.Header)
+		run.Whole(r)
 		if who.Nobody {
 			who.SignMachine(r.Out.Header, "dev", f.key, f.host, f.rec.LinkRoles)
 			return

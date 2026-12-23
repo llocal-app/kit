@@ -7,9 +7,11 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -137,6 +139,18 @@ func Strip(h http.Header) {
 }
 
 var clientAddress = []string{"forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "true-client-ip", "cf-connecting-ip", "x-client-ip"}
+
+// Whole ends the body of a request on its way to the app at its length. Go's transport reads
+// once more past a body's end; if the app's answer has begun by then that read fails, and the
+// answer is cut off.
+func Whole(r *httputil.ProxyRequest) {
+	if n := r.In.ContentLength; n > 0 {
+		r.Out.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(r.Out.Body, n), r.Out.Body}
+	}
+}
 
 // Healthy waits until the app at base answers its health check below 500.
 func Healthy(base string, rec *recipe.Recipe) {
