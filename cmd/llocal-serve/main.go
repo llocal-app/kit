@@ -75,7 +75,7 @@ func main() {
 		return
 	case args[0] == "build" && len(args) == 1:
 		rec := load()
-		cmd := exec.Command("/bin/sh", "-c", strings.Join(slices.DeleteFunc([]string{"set -e", rec.Install, rec.Build}, func(s string) bool { return s == "" }), "\n"))
+		cmd := exec.Command("/bin/sh", "-c", run.Script(rec.Install, rec.Build))
 		cmd.Stdout, cmd.Stderr, cmd.Env = os.Stdout, os.Stderr, append(os.Environ(), recipe.BuildEnv...)
 		if err := cmd.Run(); err != nil {
 			log.Fatalf("the build failed: %v", err)
@@ -240,6 +240,9 @@ func serve(file, data, addr string, build bool) {
 	steps := []string{rec.Migrate, rec.Start}
 	if build {
 		steps = append([]string{rec.Build}, steps...)
+		if _, err := os.Stat(rec.Static); rec.Static != "" && os.IsNotExist(err) {
+			steps = append([]string{rec.Install}, steps...)
+		}
 	}
 	to := &url.URL{Scheme: "http"}
 	s := newServer(file, c, rec, u, to, loopback)

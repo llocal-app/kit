@@ -239,7 +239,7 @@ app stops, `llocal-dev` stops with it. Its data stays between runs, in a folder 
 go run llocal.app/kit/cmd/llocal-serve
 ```
 
-It builds and starts the app as `llocal.json` says, and stands in front of it at http://localhost:8370. With no
+It builds and starts the app as `llocal.json` says (the first time it runs its `install` too), and stands in front of it at http://localhost:8370. With no
 password set it answers this machine only, and prints a link: open it to sign in that browser. Being on the
 machine isn't enough, since another user, a tunnel or a proxy on it could reach the same port. A link works once,
 within 15 minutes, and `llocal-serve link` prints another whenever you need one, at the address the running

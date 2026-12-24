@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,6 +30,19 @@ type App struct {
 	// Addr is where it listens: 127.0.0.1 and a port of its own.
 	Addr string
 	pid  int
+	last sync.Mutex // held from the first Fatalf on, so that its reason is the one told
+}
+
+// Script is a shell script of an app's commands, one after another until one fails, each
+// from the app's root wherever the one before it went.
+func Script(steps ...string) string {
+	script := "set -e\n"
+	for _, s := range steps {
+		if s != "" {
+			script += "(" + s + "\n)\n"
+		}
+	}
+	return script
 }
 
 // Start runs steps, the recipe's commands, in one shell in its own process group, with env
@@ -43,8 +57,7 @@ func Start(steps []string, env ...string) *App {
 	addr := l.Addr().String()
 	l.Close()
 	_, port, _ := net.SplitHostPort(addr)
-	steps = slices.DeleteFunc(append([]string{"set -e"}, steps...), func(s string) bool { return s == "" })
-	app := exec.Command("/bin/sh", "-c", strings.Join(steps, "\n"))
+	app := exec.Command("/bin/sh", "-c", Script(steps...))
 	app.Stdout, app.Stderr = os.Stdout, os.Stderr
 	ours := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "LLOCAL_SERVE_") })
 	app.Env = append(append(ours, "PORT="+port, "HOST=127.0.0.1"), env...)
@@ -77,6 +90,7 @@ func Start(steps []string, env ...string) *App {
 
 // Fatalf ends the app and everything it started, then this process, saying why.
 func (a *App) Fatalf(format string, v ...any) {
+	a.last.Lock()
 	syscall.Kill(-a.pid, syscall.SIGKILL)
 	log.Fatalf(format, v...)
 }

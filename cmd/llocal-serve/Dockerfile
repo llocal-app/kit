@@ -6,7 +6,7 @@
 #
 # The build has Go and Node, for an app with a front end to build. llocal-serve is built from
 # the kit the app requires, so the two always agree.
-ARG GO_IMAGE=golang:1.27.4-trixie
+ARG GO_IMAGE=golang:1.27.5-trixie
 ARG NODE_IMAGE=node:24.22.3-trixie
 ARG RUN_IMAGE=debian:trixie-slim
 

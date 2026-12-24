@@ -171,3 +171,18 @@ func (s *sent) Read(b []byte) (int, error) {
 }
 
 func (s *sent) Close() error { s.closed = true; return nil }
+
+func TestScript(t *testing.T) {
+	sh := func(steps ...string) (string, error) {
+		cmd := exec.Command("/bin/sh", "-c", Script(steps...))
+		cmd.Dir = t.TempDir()
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	if out, err := sh("mkdir web && cd web", "", "cd web && echo built"); err != nil || out != "built\n" {
+		t.Errorf("a step after one that went elsewhere: %q, %v", out, err)
+	}
+	if out, err := sh("false", "echo on"); err == nil || out != "" {
+		t.Errorf("after a step that failed: %q, %v", out, err)
+	}
+}
