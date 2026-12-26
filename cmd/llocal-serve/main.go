@@ -20,7 +20,8 @@
 //	llocal-serve key [name]             make a key for machine_paths, shown once
 //	llocal-serve token [name]           make a token for the app's door for AI agents, shown once
 //	llocal-serve connect slug address   link an app another llocal-serve runs, like crm https://crm.example.com;
-//	                                    it reads the token that one made (llocal-serve token) from standard input.
+//	                                    it reads the token that one made (llocal-serve token, with this app's slug as
+//	                                    its name, which link_roles goes by) from standard input.
 //	                                    Whoever holds a token can use every tool of the app it was made for, as its owner
 //	llocal-serve mail server from [user]
 //	                                    send the app's mail to you through a mail server, like smtp.example.com:587;
@@ -135,7 +136,7 @@ func command(file string, c *config, args []string, asked string) error {
 			return err
 		}
 		c.Linked = append(slices.DeleteFunc(c.Linked, func(l siblings.Sibling) bool { return l.Slug == args[1] }), siblings.Sibling{Slug: args[1], Address: at, Token: asked})
-		fmt.Printf("%s is linked. For it to call this app too, run llocal-serve token here and llocal-serve connect there.\n", args[1])
+		fmt.Printf("%[1]s is linked. For it to call this app too, run llocal-serve token %[1]s here and llocal-serve connect there.\n", args[1])
 	case args[0] == "mail" && (len(args) == 3 || len(args) == 4):
 		c.Mail = &mailServer{Server: args[1], From: args[2], Password: asked}
 		if len(args) == 4 {
@@ -257,6 +258,7 @@ func serve(file, data, addr string, build bool) {
 		app.Ready(rec)
 		s.ready.Store(true)
 		s.tell()
+		s.alarms.Keep(s.alarm)
 	}()
 	go s.schedules(scheds)
 	log.Printf("The app is at %s, its data in %s.", u, data)

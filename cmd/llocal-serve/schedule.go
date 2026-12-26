@@ -3,12 +3,13 @@ package main
 import (
 	"fmt"
 	"log"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"llocal.app/kit/cmd/internal/run"
 	"llocal.app/kit/identity"
+	"llocal.app/kit/link"
 	"llocal.app/kit/recipe"
 )
 
@@ -112,22 +113,13 @@ func (s *server) schedules(all []schedule) {
 	}
 }
 
-var scheduled = &http.Client{Timeout: 5 * time.Minute}
-
-// call POSTs to path on the app, as llocal does: with nobody signed in, and the schedule's
-// token, made for the app's address and path, for a minute.
+// call POSTs to path on the app, as llocal does: with nobody signed in, and the schedule's token.
 func (s *server) call(path string) {
-	now := time.Now()
-	req, _ := http.NewRequest(http.MethodPost, s.app.String()+path, nil)
-	req.Host = s.url.Host
-	req.Header.Set(identity.ScheduleHeader, identity.SignSchedule(kid, s.key, identity.Schedule{Audience: s.url.Hostname(), Path: path, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
-	resp, err := scheduled.Do(req)
-	if err != nil {
-		log.Printf("schedule %s: %v", path, err)
-		return
+	if err := run.Call(s.app, s.url, path, kid, s.key, nil); err != nil {
+		log.Printf("schedule: %v", err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		log.Printf("schedule %s: the app answered %d", path, resp.StatusCode)
-	}
+}
+
+func (s *server) alarm(due link.Alarm) error {
+	return run.Call(s.app, s.url, identity.AlarmPath, kid, s.key, due)
 }

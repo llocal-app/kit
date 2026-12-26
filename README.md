@@ -260,14 +260,15 @@ declares. `llocal-serve` also:
 - tells the app that you are everyone who may open it,
 - calls `llocal.json`'s `schedules` on their timetable, signed as the app's `Scheduled` expects, in the time zone
   `TZ` names,
+- calls the app at the times it asks to be (`app.WakeAt`), kept in `alarms.json` beside the config,
 - opens `public_paths` to anyone, signed out, up to 600 reads and 60 other requests a minute from each address,
   as llocal does,
 - opens `machine_paths` to a request with a key in `X-LLocal-Key`: `llocal-serve key` makes one, shown once,
 - opens the app's tools at `/_mcp` to an AI agent with a token as `Authorization: Bearer`: `llocal-serve token`
   makes one, shown once, and prints the line that adds it to Claude Code,
 - links the app to one another `llocal-serve` runs, so it can call its tools: `llocal-serve connect crm
-  https://crm.example.com` reads from standard input the token `llocal-serve token` made there,
-  which gives full use of that app's tools, as its owner,
+  https://crm.example.com` reads from standard input the token `llocal-serve token projects` made there,
+  named for the app that will call, which gives full use of that app's tools, as its owner,
 - mails you what the app sends you, through the mail server `llocal-serve mail` names,
 - refuses anything another site started that would change something.
 

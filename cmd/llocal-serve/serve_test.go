@@ -34,6 +34,9 @@ type seen struct {
 	Bad                                                    string
 }
 
+// ended is what the last testServer's app was told of sessions that ended.
+var ended chan string
+
 // testServer is llocal-serve in front of an app that answers with what it was sent, its
 // config as edit leaves it, at https://notes.example.com.
 func testServer(t *testing.T, edit func(*config)) *server {
@@ -52,9 +55,17 @@ func testServer(t *testing.T, edit func(*config)) *server {
 	}
 	key, _ := c.key()
 	keys := identity.Keys{kid: key.Public().(ed25519.PublicKey)}
+	told := make(chan string, 16)
+	ended = told
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := io.ReadAll(r.Body); err != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if r.URL.Path == identity.EndedPath {
+			told <- string(body)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		s := seen{Path: r.URL.Path, Host: r.Host, Cookie: r.Header.Get("Cookie"), Auth: r.Header.Get("Authorization"), Forged: r.Header.Get("X-Llocal-User-Email") + r.Header.Get("X-Llocal-Key"),
@@ -298,7 +309,11 @@ func TestSigningIn(t *testing.T) {
 			t.Errorf("%s %s signed the person out", r.Method, r.Header.Get("Sec-Fetch-Site"))
 		}
 	}
+	name := sent(t, s.do(withCookie(req(http.MethodGet, "/api/notes", here), ck))).Claims.Session
 	s.do(withCookie(req(http.MethodPost, "/_llocal/logout", here), ck))
+	if told := <-ended; name == "" || told != `{"sessions":["`+name+`"]}` {
+		t.Errorf("session %q signed out, and the app was told %s", name, told)
+	}
 	if w := s.do(withCookie(req(http.MethodGet, "/api/notes", here), ck)); w.Code != http.StatusUnauthorized {
 		t.Errorf("after signing out: %d", w.Code)
 	}

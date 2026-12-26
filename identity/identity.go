@@ -29,6 +29,11 @@ const (
 	MachineHeader  = "X-LLocal-Machine"
 	// PeoplePath is where llocal sends an app the people who may open it.
 	PeoplePath = "/_llocal/people"
+	// EndedPath is where llocal names to an app the sessions of its people (Claims.Session) that
+	// have ended, in a call signed as a schedule's is.
+	EndedPath = "/_llocal/ended"
+	// PhotoPath is where an app's pages find the photo of one of its people.
+	PhotoPath = "/_llocal/photo"
 )
 
 // LookSubject is the identity of llocal's look, a test person that only reads, to photograph
@@ -53,6 +58,8 @@ type Claims struct {
 	Groups   []string `json:"groups"`
 	Company  string   `json:"company"`
 	Guest    bool     `json:"guest"`
+	// Outside: the person is a guest at a company. Nobody is outside a personal space.
+	Outside bool `json:"outside,omitempty"`
 	// Owner: the person is the app's owner or one of its co-owners.
 	Owner bool `json:"owner"`
 	// Agent names the AI connection the call came through. A browser's request has none.
@@ -71,6 +78,12 @@ type Claims struct {
 	// Search: llocal is searching the app for the person, who is in another of their apps. It
 	// opens only the tool named search.
 	Search bool `json:"search,omitempty"`
+	// Word is what llocal asks the app for the person, who is in another of their apps, like
+	// cards or bell. It opens only the tool of that name. A search carries Search too.
+	Word string `json:"word,omitempty"`
+	// Session names the session the request came by, the same for each of its requests and
+	// nothing outside the app. llocal says it again when that session ends.
+	Session string `json:"sid,omitempty"`
 }
 
 // Machine is a linked app's call with nobody present: to the app at Audience, its host name,

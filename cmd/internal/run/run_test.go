@@ -113,7 +113,8 @@ func TestStrip(t *testing.T) {
 
 func TestTell(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(nil)
-	people := []identity.Claims{{Subject: "u_1", Name: "Dana", Owner: true, Roles: []string{"Sales"}, Groups: []string{"Ops"}}, {Subject: "u_2", Name: "Sam"}}
+	people := []Person{{Claims: identity.Claims{Subject: "u_1", Name: "Dana", Owner: true, Roles: []string{"Sales"}, Groups: []string{"Ops"}}, Title: "Buyer"},
+		{Claims: identity.Claims{Subject: "u_2", Name: "Sam", Guest: true}}}
 	told := make(chan []byte, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -129,13 +130,15 @@ func TestTell(t *testing.T) {
 	}
 	var in struct {
 		People []struct {
-			ID     string
-			Groups []string
+			ID, Title string
+			Groups    []string
+			Outside   bool
 		}
 		Groups []struct{ ID, Name string }
 	}
 	json.Unmarshal(<-told, &in)
-	if len(in.People) != 2 || in.People[0].ID != "u_1" || !slices.Equal(in.People[0].Groups, []string{"g_Ops"}) || len(in.Groups) != 1 || in.Groups[0].Name != "Ops" {
+	if len(in.People) != 2 || in.People[0].ID != "u_1" || !slices.Equal(in.People[0].Groups, []string{"g_Ops"}) || len(in.Groups) != 1 || in.Groups[0].Name != "Ops" ||
+		in.People[0].Title != "Buyer" || in.People[0].Outside || !in.People[1].Outside {
 		t.Errorf("told %+v", in)
 	}
 }

@@ -58,10 +58,32 @@ type Recipe struct {
 	MCP string `json:"mcp,omitempty"`
 	// Roles are what a person may be in the app. llocal gives them out, and the identity
 	// carries the ones each person holds.
-	Roles []Role `json:"roles,omitempty"`
-	// LinkRoles are the roles a linked app's call holds when nobody is present. An app that
-	// names none takes no such call.
-	LinkRoles []string `json:"link_roles,omitempty"`
+	Roles       []Role    `json:"roles,omitempty"`
+	LinkedRoles LinkRoles `json:"link_roles,omitempty"`
+	// LinkRoles are those every linked app is given. Apps built before roles went by app read them here.
+	LinkRoles []string `json:"-"`
+	// Signals are paths whose small requests llocal counts and doesn't list in its log, like
+	// "somebody is typing".
+	Signals []string `json:"signals,omitempty"`
+	// KeyedPaths are public paths whose callers carry a key of the app's own.
+	KeyedPaths []KeyedPath `json:"keyed_paths,omitempty"`
+	// OwnApps is the one tool the company's other apps, ready-made or not, may call with nobody
+	// present, "" for none.
+	OwnApps string `json:"own_apps,omitempty"`
+	// CarriesNotices: the app rings for its people's other ready-made apps, so llocal tells it
+	// when one of them has a notice.
+	CarriesNotices bool `json:"carries_notices,omitempty"`
+	// AllGroups: the app is told every group of its company, not only those its rules name.
+	AllGroups bool `json:"all_groups,omitempty"`
+	// ClearOnSignOut: signing out clears what a browser keeps for the app.
+	ClearOnSignOut bool `json:"clear_on_sign_out,omitempty"`
+}
+
+// KeyedPath is a public path, and below it, where a caller shows a key: in the path itself,
+// right after Path, or in the Authorization header.
+type KeyedPath struct {
+	Path string `json:"path"`
+	Key  string `json:"key"`
 }
 
 // Role is one thing a person may be in an app, like Sales or Manager.
@@ -158,6 +180,7 @@ func Parse(data []byte) (*Recipe, error) {
 	if err := r.validate(); err != nil {
 		return nil, fmt.Errorf("llocal.json: %w", err)
 	}
+	r.LinkRoles = r.LinkedRoles["*"]
 	return &r, nil
 }
 
@@ -239,9 +262,20 @@ func (r *Recipe) validate() error {
 	if defaults > 1 {
 		return fmt.Errorf("at most one role is the default, which a person given none holds")
 	}
-	for _, name := range r.LinkRoles {
-		if !slices.ContainsFunc(r.Roles, func(o Role) bool { return o.Name == name }) {
-			return fmt.Errorf("link_roles names %q, which isn't one of roles", name)
+	if err := r.LinkedRoles.validate(r.Roles); err != nil {
+		return err
+	}
+	for _, p := range r.Signals {
+		if !strings.HasPrefix(p, "/") || strings.Trim(p, "/*") == "" {
+			return fmt.Errorf("signal %q must be a path of the app, like /api/typing", p)
+		}
+	}
+	for _, k := range r.KeyedPaths {
+		if k.Key != "path" && k.Key != "authorization" {
+			return fmt.Errorf("keyed path %q: key must be path or authorization, where its callers show their key", k.Path)
+		}
+		if !slices.ContainsFunc(r.PublicPaths, func(p string) bool { return under(k.Path, strings.TrimRight(p, "/*")) }) {
+			return fmt.Errorf("keyed path %q must be one of public_paths, or below one", k.Path)
 		}
 	}
 	door := strings.ToLower(r.DoorPath())
@@ -289,6 +323,17 @@ func (r *Recipe) RoleNames() (names []string, def string) {
 		}
 	}
 	return names, def
+}
+
+// GuestRole is the role named guest, in any case, "" for none: at a company, someone from
+// outside it who was given no role holds it, not the default.
+func (r *Recipe) GuestRole() string {
+	for _, role := range r.Roles {
+		if strings.EqualFold(role.Name, "guest") {
+			return role.Name
+		}
+	}
+	return ""
 }
 
 // PublicPrefix is the public prefix a setting's name starts with, like VITE_, which puts its

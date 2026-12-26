@@ -6,7 +6,6 @@ package link
 import (
 	"crypto/rand"
 	"encoding/json"
-	"net/url"
 	"regexp"
 	"strconv"
 )
@@ -70,14 +69,16 @@ type Place struct {
 	Here bool `json:"here,omitempty"`
 }
 
-// Found is what GET /_llocal/search?q= says of each of the person's other apps. One that is
-// Asleep wasn't asked: ?app= with its name wakes it and asks it alone.
+// Found is what GET /_llocal/search?q= says of each of the person's other apps, and the other
+// Words, with Answer in place of Results: a list of Talk, Due or About, or a Bell. One that is
+// Asleep wasn't asked: a search's ?app= with its name wakes it and asks it alone.
 type Found struct {
 	Place
 	Asleep bool `json:"asleep,omitempty"`
 	// Failed: it didn't answer in time, or its answer wasn't one.
 	Failed  bool     `json:"failed,omitempty"`
-	Results []Result `json:"results"`
+	Results []Result `json:"results,omitzero"`
+	Answer  any      `json:"answer,omitzero"`
 }
 
 // Result is one thing an app's tool named search found.
@@ -86,31 +87,6 @@ type Result struct {
 	Address string `json:"address"`
 	Kind    string `json:"kind"`
 	Line    string `json:"line"`
-}
-
-// Results are the results in a search tool's text, their addresses whole and their words cut at
-// 200 characters. One whose address isn't on the app at address is dropped.
-func Results(address, text string) ([]Result, error) {
-	base, err := url.Parse(address)
-	if err != nil {
-		return nil, err
-	}
-	var all []Result
-	if err := json.Unmarshal([]byte(text), &all); err != nil {
-		return nil, err
-	}
-	found := []Result{}
-	for _, r := range all {
-		if u, err := base.Parse(r.Address); err == nil && u.Scheme == base.Scheme && u.Host == base.Host && u.User == nil {
-			found = append(found, Result{Title: cut(r.Title), Address: u.String(), Kind: cut(r.Kind), Line: cut(r.Line)})
-		}
-	}
-	return found, nil
-}
-
-func cut(s string) string {
-	r := []rune(s)
-	return string(r[:min(len(r), 200)])
 }
 
 // Deepest is how many calls may follow from one another before the next is refused.

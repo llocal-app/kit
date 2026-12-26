@@ -370,6 +370,9 @@ func migrate(db *sql.DB, dir string) error {
 			return fmt.Errorf("the app has a table of its own named like the kit's (%v): the kit keeps the people who may open the app in _user, _user_role, _group and _user_group, so rename the app's table in a migration", err)
 		}
 	}
+	if err := addPeopleColumns(ctx, conn); err != nil {
+		return err
+	}
 	names, err := filepath.Glob(filepath.Join(dir, "*.sql"))
 	if err != nil {
 		return err

@@ -15,12 +15,14 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"llocal.app/kit/cmd/internal/alarms"
 	"llocal.app/kit/cmd/internal/run"
 	"llocal.app/kit/cmd/internal/siblings"
 	"llocal.app/kit/identity"
@@ -64,6 +66,7 @@ type server struct {
 	loopback bool
 	proxy    *httputil.ReverseProxy
 	links    *siblings.Door
+	alarms   *alarms.Alarms
 	ready    atomic.Bool
 	// sessionName and deviceName are this instance's cookies' names.
 	sessionName, deviceName string
@@ -117,6 +120,9 @@ func newServer(file string, c *config, rec *recipe.Recipe, u, app *url.URL, loop
 	}
 	s := &server{file: file, rec: rec, url: u, origin: u.Scheme + "://" + u.Host, key: key, app: app, loopback: loopback, c: c, seen: seen, used: map[string]bool{}, sessionName: sessionCookie + "_" + c.ID[2:10]}
 	s.deviceName = s.sessionName + "_device"
+	if s.alarms, err = alarms.Open(filepath.Join(filepath.Dir(file), "alarms.json")); err != nil {
+		log.Fatal(err)
+	}
 	s.links = s.door()
 	s.tries.by = map[string]*tries{}
 	s.proxy = &httputil.ReverseProxy{Rewrite: s.rewrite, ModifyResponse: s.modify, ErrorHandler: s.down}
@@ -143,7 +149,7 @@ func (s *server) config() *config {
 		log.Fatal("The password was taken out of the config while llocal-serve answers beyond this machine, so it stops.")
 	}
 	if c.Password != s.c.Password {
-		s.sessions = nil
+		s.over(func(session) bool { return true })
 	}
 	if c.Name != s.c.Name || c.Email != s.c.Email {
 		defer func() { go s.tell() }()
@@ -165,7 +171,7 @@ func (s *server) tell() {
 	s.mu.Lock()
 	c := s.c
 	s.mu.Unlock()
-	if err := run.Tell(s.app.String(), s.url.Hostname(), kid, s.key, []identity.Claims{s.owner(c, "")}); err != nil {
+	if err := run.Tell(s.app.String(), s.url.Hostname(), kid, s.key, []run.Person{{Claims: s.owner(c, "")}}); err != nil {
 		log.Printf("telling the app who may open it: %v", err)
 	}
 }
@@ -197,8 +203,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, "the app's tools take a token from llocal-serve token, as Authorization: Bearer")
 		case !isSafe(r) && !s.ownPage(r):
 			writeJSON(w, http.StatusForbidden, "another site started this request")
-		case linked && caller.Nobody && len(s.rec.LinkRoles) == 0:
-			writeJSON(w, http.StatusForbidden, "it takes no calls with nobody present: its llocal.json names no link_roles")
+		case linked && caller.Nobody && len(s.rec.LinkedRoles.For(t.Name)) == 0:
+			writeJSON(w, http.StatusForbidden, "it takes no calls with nobody present: its llocal.json names no link_roles for "+t.Name)
 		case linked:
 			caller.Via = t.Name
 			s.forward(w, r, forward{path: p, from: from, linked: &caller, door: true})
@@ -221,6 +227,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case in:
 			who := s.owner(c, "")
+			who.Session = s.sid(r, from)
 			s.forward(w, r, forward{path: p, from: from, claims: &who})
 		case s.open(lp) && !s.opens.ok(from.limitKey().String(), isSafe(r), time.Now()):
 			w.Header().Set("Retry-After", "60")
@@ -257,14 +264,14 @@ func (s *server) reserved(w http.ResponseWriter, r *http.Request, c *config, fro
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(map[string]any{"id": o.Subject, "email": o.Email, "name": o.Name, "groups": o.Groups, "company": o.Company, "guest": o.Guest, "owner": o.Owner, "roles": append([]string{}, o.Roles...)})
-	case "/_llocal/apps", "/_llocal/search":
+	case "/_llocal/apps", "/_llocal/search", "/_llocal/cards", "/_llocal/talk", "/_llocal/bell", "/_llocal/day", "/_llocal/person":
 		switch {
 		case !in:
 			writeJSON(w, http.StatusUnauthorized, "signed out")
 		case p == "/_llocal/apps":
 			s.links.Apps(w)
 		default:
-			s.links.Search(w, r, siblings.Caller{})
+			s.links.Ask(w, r, strings.TrimPrefix(p, "/_llocal/"), siblings.Caller{})
 		}
 	default:
 		s.refuse(w, r, http.StatusNotFound, "Nothing here", `<a class="button" href="/">Open the app</a>`)
@@ -442,6 +449,9 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request, from client) {
 			s.end(ck.Value)
 		}
 		http.SetCookie(w, s.cookie(from, s.sessionName, "", -1))
+		if s.rec.ClearOnSignOut {
+			w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
+		}
 		s.page(w, http.StatusOK, "Signed out", `<a class="button" href="/_llocal/login">Sign in</a>`)
 	}
 }
@@ -483,7 +493,7 @@ func (s *server) session(r *http.Request, from client) bool {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions = slices.DeleteFunc(s.sessions, func(x session) bool { return now.Sub(x.used) > idle || now.Sub(x.made) > lifetime })
+	s.over(func(x session) bool { return now.Sub(x.used) > idle || now.Sub(x.made) > lifetime })
 	found := false
 	for i := range s.sessions {
 		if subtle.ConstantTimeCompare(s.sessions[i].hash[:], sum[:]) == 1 && s.sessions[i].secure == from.secure {
@@ -498,7 +508,7 @@ func (s *server) end(value string) {
 	sum := sha256.Sum256(token)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions = slices.DeleteFunc(s.sessions, func(x session) bool { return subtle.ConstantTimeCompare(x.hash[:], sum[:]) == 1 })
+	s.over(func(x session) bool { return subtle.ConstantTimeCompare(x.hash[:], sum[:]) == 1 })
 }
 
 // client tells where r came from. Only the named proxy may say, in X-Forwarded-For and

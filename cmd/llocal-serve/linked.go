@@ -55,6 +55,7 @@ func (s *server) door() *siblings.Door {
 		Keys:     s.keys(),
 		Audience: s.url.Hostname(),
 		Mail:     func(m link.Mail) error { return s.config().mail(s.url.Hostname(), m) },
+		Wake:     s.alarms.Set,
 	}
 }
 
@@ -98,7 +99,7 @@ func (c *config) mail(host string, m link.Mail) error {
 // nobody, with llocal.json's link_roles.
 func (s *server) signCaller(h http.Header, c *config, who siblings.Caller) {
 	if who.Nobody {
-		who.SignMachine(h, kid, s.key, s.url.Hostname(), s.rec.LinkRoles)
+		who.SignMachine(h, kid, s.key, s.url.Hostname(), s.rec.LinkedRoles.For(who.Via))
 		return
 	}
 	s.sign(h, who.Claims(s.owner(c, "")))

@@ -1,6 +1,6 @@
 // Package siblings links apps run by llocal-serve or llocal-dev, as llocal links the ones it
-// hosts: the door each app reaches the others through (package link), and the search and the
-// list of apps their addresses answer.
+// hosts: the door each app reaches the others through (package link), and the list of apps and
+// the words (link.Words) their addresses answer.
 package siblings
 
 import (
@@ -16,10 +16,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"llocal.app/kit/identity"
@@ -50,6 +49,7 @@ type Caller struct {
 	Email  string `json:"email,omitempty"`
 	Agent  string `json:"agent,omitempty"`
 	Search bool   `json:"search,omitempty"`
+	Word   string `json:"word,omitempty"`
 }
 
 // From is the caller a request to an app's door names, and false when it names none.
@@ -61,7 +61,7 @@ func From(h http.Header) (Caller, bool) {
 
 // Claims are person's identity for a call c makes as them.
 func (c Caller) Claims(person identity.Claims) identity.Claims {
-	person.Via, person.Agent, person.Cause, person.Search = c.Via, c.Agent, c.Cause, c.Search
+	person.Via, person.Agent, person.Cause, person.Search, person.Word = c.Via, c.Agent, c.Cause, c.Search, c.Word
 	return person
 }
 
@@ -82,6 +82,8 @@ type Door struct {
 	Audience string
 	// Mail sends a message to one of the app's people.
 	Mail func(link.Mail) error
+	// Wake keeps when the app asks to be called.
+	Wake func(link.Wake) error
 }
 
 // Listen serves d on this machine only, and answers the address for the app's LLOCAL_LINK,
@@ -111,6 +113,12 @@ func (d *Door) Listen() string {
 		var m link.Mail
 		if read(w, r, &m) {
 			answer(w, struct{}{}, d.Mail(m))
+		}
+	})
+	mux.HandleFunc("POST /wake", func(w http.ResponseWriter, r *http.Request) {
+		var in link.Wake
+		if read(w, r, &in) {
+			answer(w, struct{}{}, d.Wake(in))
 		}
 	})
 	srv := &http.Server{Handler: http.StripPrefix(word, mux), ReadHeaderTimeout: 10 * time.Second}
@@ -149,7 +157,7 @@ func (d *Door) call(ctx context.Context, c link.Call) (link.Answer, error) {
 	who := Caller{Via: d.Here.Slug, Nobody: c.For == ""}
 	if c.For != "" {
 		person, err := identity.Verify(d.Keys, c.For, d.Audience, time.Now())
-		if err != nil {
+		if err != nil || person.Word != "" {
 			return link.Answer{}, &link.Refused{Status: http.StatusForbidden, Say: "The request this call is for is over, or was another app's."}
 		}
 		who.Email, who.Agent, c.Cause = person.Email, person.Agent, cmp.Or(person.Cause, c.Cause)
@@ -164,9 +172,17 @@ func (d *Door) call(ctx context.Context, c link.Call) (link.Answer, error) {
 var client = &http.Client{Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func (s Sibling) call(ctx context.Context, body []byte, who Caller) (link.Answer, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Address+recipe.Door, bytes.NewReader(body))
+	said, err := s.ask(ctx, body, who)
 	if err != nil {
 		return link.Answer{}, err
+	}
+	return link.Said(said)
+}
+
+func (s Sibling) ask(ctx context.Context, body []byte, who Caller) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Address+recipe.Door, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
 	}
 	caller, _ := json.Marshal(who)
 	req.Header.Set(Header, string(caller))
@@ -176,19 +192,19 @@ func (s Sibling) call(ctx context.Context, body []byte, who Caller) (link.Answer
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return link.Answer{}, fmt.Errorf("%s didn't answer", s.Slug)
+		return nil, fmt.Errorf("%s didn't answer", s.Slug)
 	}
 	defer res.Body.Close()
 	said, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return link.Answer{}, fmt.Errorf("%s didn't answer", s.Slug)
+		return nil, fmt.Errorf("%s didn't answer", s.Slug)
 	}
 	if res.StatusCode != http.StatusOK {
 		why := &link.Refused{Say: strings.TrimSpace(string(said))}
 		json.Unmarshal(said, why)
-		return link.Answer{}, &link.Refused{Status: http.StatusForbidden, Say: s.Slug + " refused the call: " + why.Say}
+		return nil, &link.Refused{Status: http.StatusForbidden, Say: s.Slug + " refused the call: " + why.Say}
 	}
-	return link.Said(said)
+	return said, nil
 }
 
 // Apps answers GET /_llocal/apps: the app itself, then its siblings.
@@ -200,32 +216,45 @@ func (d *Door) Apps(w http.ResponseWriter) {
 	answer(w, places, nil)
 }
 
-// Search answers GET /_llocal/search for who: what each sibling's tool named search finds, in
-// two seconds. One without that tool is left out.
-func (d *Door) Search(w http.ResponseWriter, r *http.Request, who Caller) {
-	who.Search = true
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	limit = min(max(cmp.Or(limit, 5), 1), 20)
-	body := link.CallTool("search", map[string]any{"q": r.URL.Query().Get("q"), "limit": limit})
-	siblings := d.Siblings()
-	found := make([]*link.Found, len(siblings))
+// Ask answers GET /_llocal/ and word, one of link.Words, for who: what each sibling says to it, in
+// two seconds.
+func (d *Door) Ask(w http.ResponseWriter, r *http.Request, word string, who Caller) {
+	args, err := link.Args(word, r.URL.Query())
+	if err != nil {
+		answer(w, nil, &link.Refused{Status: http.StatusBadRequest, Say: err.Error()})
+		return
+	}
+	who.Word, who.Search = word, word == "search"
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	var wg sync.WaitGroup
-	for i, s := range siblings {
-		wg.Go(func() {
-			said, err := s.call(ctx, body, who)
-			var unknown *link.Error
-			if errors.As(err, &unknown) {
-				return
-			}
-			found[i] = &link.Found{Place: link.Place{App: s.app()}, Results: []link.Result{}}
-			results, bad := link.Results(s.Address, said.Text)
-			if found[i].Failed = err != nil || said.Failed || bad != nil; !found[i].Failed {
-				found[i].Results = results[:min(limit, len(results))]
-			}
-		})
+	has := func(s Sibling, address string) bool {
+		u, err := url.Parse(address)
+		return err == nil && u.Scheme+"://"+u.Host == s.Address
 	}
-	wg.Wait()
-	answer(w, slices.DeleteFunc(found, func(f *link.Found) bool { return f == nil }), nil)
+	answer(w, link.Gather(word, args, d.Siblings(), has, func(s Sibling, args map[string]any) *link.Found {
+		return s.find(ctx, word, args, who)
+	}), nil)
+}
+
+// find is what s says to args by its tool named word, or nil for one without it.
+func (s Sibling) find(ctx context.Context, word string, args map[string]any, who Caller) *link.Found {
+	f := link.NewFound(word, link.Place{App: s.app()})
+	var tools map[string]link.Tool
+	var said link.Answer
+	body, err := s.ask(ctx, link.ListTools(), who)
+	if err == nil {
+		tools, err = link.Tools(body)
+	}
+	if err == nil && !tools[word].Reads {
+		return nil
+	}
+	if err == nil {
+		said, err = s.call(ctx, link.CallTool(word, args), who)
+	}
+	if err != nil {
+		f.Failed = true
+		return f
+	}
+	f.Take(word, args, said, tools)
+	return f
 }

@@ -61,8 +61,8 @@ type Tool struct {
 //
 // The kit serves the tools as MCP at /_mcp, which answers only a person's agent or a linked
 // app, sent by llocal. A linked app's call with nobody present has a CurrentMachine and no
-// CurrentUser. A tool named search is how llocal searches the app from the person's others
-// (STANDARD.md). A mistake in a tool stops the app at start.
+// CurrentUser. A tool named like one of link.Words is how llocal asks the app from the
+// person's others, as search and cards do (STANDARD.md). A mistake in a tool stops the app at start.
 func (a *App) Tool(route string, t Tool) {
 	if err := a.addTool(route, t); err != nil {
 		log.Fatalf("tool %q: %v", t.Name, err)
@@ -215,7 +215,7 @@ func (a *App) bind() error {
 	}
 	var untooled []string
 	for route := range routes {
-		if method, _, _ := strings.Cut(route, " "); slices.Contains([]string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}, method) {
+		if method, path, _ := strings.Cut(route, " "); !strings.HasPrefix(path, "/_llocal/") && slices.Contains([]string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}, method) {
 			untooled = append(untooled, route)
 		}
 	}
@@ -226,7 +226,7 @@ func (a *App) bind() error {
 
 // door serves the app's tools at /_mcp as MCP over Streamable HTTP, each POST answered by
 // itself with one JSON object. It answers only what llocal sent it: a person's AI agent, a
-// linked app, for a person or with nobody present, and llocal's search for a person.
+// linked app, for a person or with nobody present, and one of link.Words for a person.
 func (a *App) door(next http.Handler) http.Handler {
 	checked := os.Getenv("LLOCAL_CHECK") != ""
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -235,7 +235,7 @@ func (a *App) door(next http.Handler) http.Handler {
 			return
 		}
 		u := CurrentUser(r)
-		forPerson := u != nil && (u.Agent != "" || u.Via != "" || searching(r))
+		forPerson := u != nil && (u.Agent != "" || u.Via != "" || word(r) != "")
 		switch {
 		case r.Method != http.MethodPost:
 			w.Header().Set("Allow", http.MethodPost)
@@ -255,8 +255,12 @@ func (a *App) door(next http.Handler) http.Handler {
 	})
 }
 
-// searching: r is llocal's search for a person, which opens only the tool named search.
-func searching(r *http.Request) bool { return r.Context().Value(searchKey{}) != nil }
+// word is the one of link.Words that llocal asks with r for a person, which opens only the tool
+// of that name, or "".
+func word(r *http.Request) string {
+	w, _ := r.Context().Value(wordKey{}).(string)
+	return w
+}
 
 // rpcError is a JSON-RPC error.
 type rpcError struct {
@@ -322,7 +326,7 @@ func (a *App) rpc(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{"tools": a.tools, "ttlMs": fresh, "cacheScope": "public"}
 	case "tools/call":
 		i := slices.IndexFunc(a.tools, func(t *tool) bool { return t.Name == m.Params.Name })
-		if i < 0 || searching(r) && (m.Params.Name != "search" || !a.tools[i].Annotations.Reads) {
+		if i < 0 || word(r) != "" && (m.Params.Name != word(r) || !a.tools[i].Annotations.Reads) {
 			reply(w, http.StatusOK, m.ID, nil, &rpcError{Code: -32602, Message: "Unknown tool: " + m.Params.Name})
 			return
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"time"
@@ -55,6 +56,28 @@ var peopleProbes = []string{
 	`INSERT INTO _user_group (user_id, group_id) VALUES (0, 0)`,
 }
 
+// peopleColumns are those the tables were given later, which a database from before gets.
+var peopleColumns = []struct{ table, name, is string }{
+	{"_user", "outside", "INTEGER NOT NULL DEFAULT 0 CHECK (outside IN (0, 1))"},
+	{"_user", "title", "TEXT NOT NULL DEFAULT ''"},
+	{"_user", "photo", "TEXT NOT NULL DEFAULT ''"},
+	{"_group", "handle", "TEXT NOT NULL DEFAULT ''"},
+}
+
+func addPeopleColumns(ctx context.Context, conn *sql.Conn) error {
+	for _, c := range peopleColumns {
+		var has bool
+		err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)`, c.table, c.name).Scan(&has)
+		if err == nil && !has {
+			_, err = conn.ExecContext(ctx, "ALTER TABLE "+c.table+" ADD COLUMN "+c.name+" "+c.is)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // kitTable is the error of a migration that makes a table of a name the kit's people take.
 var kitTable = regexp.MustCompile(`table "?_(user|user_role|group|user_group)"? already exists`)
 
@@ -71,6 +94,21 @@ type Person struct {
 	Owner  bool     `json:"owner"`
 	Roles  []string `json:"roles"`
 	Groups []string `json:"groups"`
+	// Outside: they are from outside the company the app belongs to. Nobody is in a personal space.
+	Outside bool `json:"outside"`
+	// Title is what they do, like "Sales manager", and Photo the address of their picture, a
+	// square of 128 pixels, for the app's own pages: "" for none. Both are theirs, on llocal.
+	Title string `json:"title"`
+	Photo string `json:"photo"`
+}
+
+// PhotoAt is the address of the photo of the person whose llocal id is id, at version, _user's
+// photo: "" for none.
+func PhotoAt(id, version string) string {
+	if version == "" {
+		return ""
+	}
+	return identity.PhotoPath + "?" + url.Values{"person": {id}, "v": {version}}.Encode()
 }
 
 // Has says the person holds role, one of llocal.json's.
@@ -85,7 +123,7 @@ func (u *User) Has(role string) bool { return slices.Contains(u.Roles, role) }
 // People are everyone who may open the app, by name: to pick from, to show, or to find
 // those who hold a role.
 func (a *App) People(ctx context.Context) ([]Person, error) {
-	rows, err := a.DB.QueryContext(ctx, `SELECT u.id, u.llocal_id, u.name, u.email, u.is_owner,
+	rows, err := a.DB.QueryContext(ctx, `SELECT u.id, u.llocal_id, u.name, u.email, u.is_owner, u.outside, u.title, u.photo,
 		  (SELECT json_group_array(role) FROM (SELECT role FROM _user_role WHERE user_id = u.id ORDER BY role)),
 		  (SELECT json_group_array(name) FROM (SELECT g.name FROM _user_group m JOIN _group g ON g.id = m.group_id WHERE m.user_id = u.id ORDER BY g.name))
 		FROM _user u WHERE u.gone_at IS NULL ORDER BY u.name COLLATE NOCASE, u.email`)
@@ -96,10 +134,11 @@ func (a *App) People(ctx context.Context) ([]Person, error) {
 	people := []Person{}
 	for rows.Next() {
 		var p Person
-		var roles, groups string
-		if err := rows.Scan(&p.Number, &p.ID, &p.Name, &p.Email, &p.Owner, &roles, &groups); err != nil {
+		var photo, roles, groups string
+		if err := rows.Scan(&p.Number, &p.ID, &p.Name, &p.Email, &p.Owner, &p.Outside, &p.Title, &photo, &roles, &groups); err != nil {
 			return nil, err
 		}
+		p.Photo = PhotoAt(p.ID, photo)
 		if err := json.Unmarshal([]byte(roles), &p.Roles); err != nil {
 			return nil, err
 		}
@@ -136,9 +175,9 @@ func (a *App) know(r *http.Request, u *User) error {
 		if err == nil && name == u.Name && email == u.Email && owner == u.Owner {
 			return nil
 		}
-		return a.DB.QueryRowContext(r.Context(), `INSERT INTO _user (llocal_id, name, email, is_owner, gone_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-			ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, email = excluded.email, is_owner = excluded.is_owner RETURNING id`,
-			u.ID, u.Name, u.Email, u.Owner).Scan(&u.Number)
+		return a.DB.QueryRowContext(r.Context(), `INSERT INTO _user (llocal_id, name, email, is_owner, outside, gone_at) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+			ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, email = excluded.email, is_owner = excluded.is_owner, outside = excluded.outside RETURNING id`,
+			u.ID, u.Name, u.Email, u.Owner, u.Outside).Scan(&u.Number)
 	}
 	if name == u.Name && email == u.Email && owner == u.Owner && roles == string(want) {
 		return nil
@@ -187,20 +226,24 @@ func upsertPerson(ctx context.Context, tx *sql.Tx, id, name, email string, owner
 }
 
 // roster is what llocal sends to identity.PeoplePath: everyone who may open the app, the
-// groups they are in, and the ids of people whose accounts were deleted, whose name and email
-// the app forgets.
+// groups they are in, and the ids of people whose accounts were deleted, whose name, email,
+// title and photo the app forgets.
 type roster struct {
 	People []struct {
-		ID     string   `json:"id"`
-		Name   string   `json:"name"`
-		Email  string   `json:"email"`
-		Owner  bool     `json:"owner"`
-		Roles  []string `json:"roles"`
-		Groups []string `json:"groups"`
+		ID      string   `json:"id"`
+		Name    string   `json:"name"`
+		Email   string   `json:"email"`
+		Owner   bool     `json:"owner"`
+		Roles   []string `json:"roles"`
+		Groups  []string `json:"groups"`
+		Outside bool     `json:"outside"`
+		Title   string   `json:"title"`
+		Photo   string   `json:"photo"`
 	} `json:"people"`
 	Groups []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Handle string `json:"handle"`
 	} `json:"groups"`
 	Forgotten []string `json:"forgotten"`
 }
@@ -245,8 +288,8 @@ func (a *App) apply(ctx context.Context, in roster) error {
 	groups, people := []string{}, []string{}
 	for _, g := range in.Groups {
 		groups = append(groups, g.ID)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO _group (llocal_id, name) VALUES (?, ?)
-			ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, gone_at = NULL`, g.ID, g.Name); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO _group (llocal_id, name, handle) VALUES (?, ?, ?)
+			ON CONFLICT (llocal_id) DO UPDATE SET name = excluded.name, handle = excluded.handle, gone_at = NULL`, g.ID, g.Name, g.Handle); err != nil {
 			return err
 		}
 	}
@@ -255,7 +298,11 @@ func (a *App) apply(ctx context.Context, in roster) error {
 			continue
 		}
 		people = append(people, p.ID)
-		if _, err := upsertPerson(ctx, tx, p.ID, p.Name, p.Email, p.Owner, append([]string{}, p.Roles...), append([]string{}, p.Groups...)); err != nil {
+		n, err := upsertPerson(ctx, tx, p.ID, p.Name, p.Email, p.Owner, append([]string{}, p.Roles...), append([]string{}, p.Groups...))
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `UPDATE _user SET outside = ?, title = ?, photo = ? WHERE id = ?`, p.Outside, p.Title, p.Photo, n)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -272,7 +319,7 @@ func (a *App) apply(ctx context.Context, in roster) error {
 		{`UPDATE _user SET gone_at = ? WHERE gone_at IS NULL AND llocal_id NOT IN (SELECT value FROM json_each(?))`, []any{now, string(p)}},
 		{`DELETE FROM _user_role WHERE user_id IN (SELECT id FROM _user WHERE gone_at IS NOT NULL)`, nil},
 		{`DELETE FROM _user_group WHERE user_id IN (SELECT id FROM _user WHERE gone_at IS NOT NULL)`, nil},
-		{`UPDATE _user SET name = '', email = '' WHERE llocal_id IN (SELECT value FROM json_each(?)) AND (name != '' OR email != '')`, []any{string(f)}},
+		{`UPDATE _user SET name = '', email = '', title = '', photo = '' WHERE llocal_id IN (SELECT value FROM json_each(?)) AND name || email || title || photo != ''`, []any{string(f)}},
 	} {
 		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
 			return err

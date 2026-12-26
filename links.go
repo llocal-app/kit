@@ -19,7 +19,7 @@ import (
 type Machine struct {
 	// App is the calling app's slug, like crm.
 	App string `json:"app"`
-	// Roles are those llocal.json's link_roles gives linked apps.
+	// Roles are those llocal.json's link_roles gives that app.
 	Roles []string `json:"roles"`
 }
 
@@ -33,7 +33,7 @@ type (
 	machineKey struct{}
 	tokenKey   struct{}
 	causeKey   struct{}
-	searchKey  struct{}
+	wordKey    struct{}
 )
 
 // CurrentMachine is the linked app a request came from with nobody present, or nil. Such a

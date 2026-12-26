@@ -179,20 +179,30 @@ func Healthy(base string, rec *recipe.Recipe) {
 	}
 }
 
+// Person is one of an app's people as Tell tells it: Guest in the claims is someone from outside
+// the company.
+type Person struct {
+	identity.Claims
+	Title, Photo string
+}
+
 // Tell sends the kit app at base everyone who may open it, as llocal does, signed with key
 // for audience, the app's host name.
-func Tell(base, audience, kid string, key ed25519.PrivateKey, people []identity.Claims) error {
+func Tell(base, audience, kid string, key ed25519.PrivateKey, people []Person) error {
 	type group struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
 	type person struct {
-		ID     string   `json:"id"`
-		Name   string   `json:"name"`
-		Email  string   `json:"email"`
-		Owner  bool     `json:"owner"`
-		Roles  []string `json:"roles"`
-		Groups []string `json:"groups"`
+		ID      string   `json:"id"`
+		Name    string   `json:"name"`
+		Email   string   `json:"email"`
+		Owner   bool     `json:"owner"`
+		Roles   []string `json:"roles"`
+		Groups  []string `json:"groups"`
+		Outside bool     `json:"outside"`
+		Title   string   `json:"title"`
+		Photo   string   `json:"photo"`
 	}
 	in := struct {
 		People    []person `json:"people"`
@@ -207,12 +217,25 @@ func Tell(base, audience, kid string, key ed25519.PrivateKey, people []identity.
 				in.Groups = append(in.Groups, group{"g_" + g, g})
 			}
 		}
-		in.People = append(in.People, person{c.Subject, c.Name, c.Email, c.Owner, append([]string{}, c.Roles...), ids})
+		in.People = append(in.People, person{c.Subject, c.Name, c.Email, c.Owner, append([]string{}, c.Roles...), ids, c.Guest, c.Title, c.Photo})
 	}
 	body, _ := json.Marshal(in)
 	now := time.Now()
 	req, _ := http.NewRequest(http.MethodPost, base+identity.PeoplePath, bytes.NewReader(body))
 	req.Header.Set(identity.PeopleHeader, identity.SignPeople(kid, key, identity.People{Audience: audience, Digest: identity.Digest(body), IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
+	return told(req)
+}
+
+// Ended names to the kit app at base the sessions that ended, as llocal does (identity.EndedPath).
+func Ended(base, audience, kid string, key ed25519.PrivateKey, sessions []string) error {
+	body, _ := json.Marshal(map[string][]string{"sessions": sessions})
+	now := time.Now()
+	req, _ := http.NewRequest(http.MethodPost, base+identity.EndedPath, bytes.NewReader(body))
+	req.Header.Set(identity.ScheduleHeader, identity.SignSchedule(kid, key, identity.Schedule{Audience: audience, Path: identity.EndedPath, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
+	return told(req)
+}
+
+func told(req *http.Request) error {
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err

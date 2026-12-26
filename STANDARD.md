@@ -78,7 +78,8 @@ names, if the person chooses it when asked.
 8. **No timers in the server.** Apps sleep when nobody uses them, so `setInterval`,
    node-cron, APScheduler and goroutine tickers stop. Scheduled work becomes a route plus a
    `schedules` entry; llocal sends a `POST` to the route on its timetable, signed, and the
-   route refuses any other caller (`app.Scheduled` in a kit app).
+   route refuses any other caller (`app.Scheduled` in a kit app). A time the app works out
+   itself, like a reminder's, is an alarm ("Naps, live pages and alarms").
 9. **Webhooks** (Stripe, Twilio, GitHub) get a route listed in `machine_paths`. The app
    still checks the sender's signature with its own secret. Pages built for anyone, with
    no sign-in (a help center, a form, a booking page, a callback that brings no key), are
@@ -143,8 +144,14 @@ names, if the person chooses it when asked.
 | `schedules` | `{ "path", "cron" }`: llocal sends a `POST` to the path on a five-field cron timetable (numbers only) in the app's time zone, with no one signed in and a token that says it is llocal's call to that path. |
 | `machine_paths` | paths machines may call with an access key, like webhooks. A path also covers the paths below it. |
 | `public_paths` | paths the app is built to open to anyone, with no sign-in, like `/help` or `/hooks/slack`. A path also covers the paths below it. A suggestion, never a grant: llocal shows them to the app's owner once at Go live, and they open only once the owner confirms. Not `/` (that is the owner's choice of who gets in), nothing under `/_llocal/`, and not the app's door for AI agents (`/_mcp`, or `mcp`). |
-| `roles` | what a person may be in the app, each `{ "name", "title", "about", "default" }`: `name` is what the identity carries and the server checks, a word like `Sales`; `title` is its name for people; `about`, a line on what it is for. At most one is the `default`, which a person given none holds. llocal gives roles out on the app's People tab, to a person or a group, and they add up; the app's owner and co-owners hold every one. Not for a static app. An app with no `roles` has none, and is told none. |
-| `link_roles` | the roles, from `roles`, that a linked app's call holds when nobody is present ("Linked apps, search and mail"). An app that names none takes no such call. |
+| `roles` | what a person may be in the app, each `{ "name", "title", "about", "default" }`: `name` is what the identity carries and the server checks, a word like `Sales`; `title` is its name for people; `about`, a line on what it is for. At most one is the `default`, which a person given none holds. One named `guest`, if there is one, is held in its place by someone from outside the app's company given none, so they are never taken for a member. llocal gives roles out on the app's People tab, to a person or a group, and they add up; the app's owner and co-owners hold every one, `guest` too, so check for the role that may, never for `guest`. Not for a static app. An app with no `roles` has none, and is told none. |
+| `link_roles` | the roles, from `roles`, that a linked app's call holds when nobody is present ("Linked apps, search and mail"): one list for every app, like `["Reporter"]`, or a list an app, by its slug, with `"*"` for the rest, like `{ "crm": ["Reporter"], "*": [] }`. An app given none, or not named where there is no `"*"`, has no such call taken. |
+| `signals` | paths whose small requests llocal counts and doesn't list in the app's log, like `/api/typing` ("Naps, live pages and alarms"). A path also covers the paths below it. |
+| `keyed_paths` | `{ "path", "key" }`: a path of `public_paths` whose callers carry a key of the app's own, in the path right after it (`"path"`) or in the `Authorization` header (`"authorization"`). |
+| `own_apps` | the one tool the company's other apps may call with nobody present, once someone at the app has let them. |
+| `carries_notices` | `true` for an app that rings for its people's other ready-made apps: llocal tells it who has a new notice in one of them (`app.OnRang`). |
+| `all_groups` | `true` for an app that is told every group of its company, not only those its rules and roles name. |
+| `clear_on_sign_out` | `true` for an app whose stored data in the browser goes when a person signs out. |
 | `mcp` | a kept app's own MCP path, like `/mcp`, where it answers people's AI agents ("Tools for AI agents"). A kit app leaves it out: the kit answers at `/_mcp`. |
 
 Commands run with `/bin/sh -c` in the app's root folder. The full schema is
@@ -240,26 +247,43 @@ func listOrders(app *kit.App) http.HandlerFunc {
   anything else downloads, never as a page of the app's own. A file `SaveFile` made goes once
   no value in the database names it, so a route never removes one.
 - `kit.CurrentUser(r)` is the person signed in: `ID`, `Number` (their id in the kit's
-  `_user` table, below), `Email`, `Name`, `Groups`, `Company`, `Guest`, `Owner` (the app's
+  `_user` table, below), `Email`, `Name`, `Groups`, `Company`, `Guest`, `Outside`, `Owner` (the app's
   owner or one of its co-owners on llocal, who may run it: no group needs setting up for
   that), `Roles` (the `llocal.json` roles they hold: every one for an owner, the default for
-  someone given none) and `Agent` (the name of their AI connection when the request is a
-  tool an agent called for them, `""` from their browser). `kit.CurrentUser(r).Has("Manager")`
+  someone given none), `Agent` (the name of their AI connection when the request is a
+  tool an agent called for them, `""` from their browser) and `Session` (what llocal calls the
+  browser's sign-in to this app, `""` for an agent; below). `kit.CurrentUser(r).Has("Manager")`
   asks for a role. It is nil on machine paths and scheduled calls, and on a page open to the
   public when the visitor is not signed in.
 - `app.People(ctx)` is everyone who may open the app, visited or not, by name: each a
-  `kit.Person` with `Number`, `ID`, `Name`, `Email`, `Owner`, `Roles`, `Groups` and `Has`, to
-  pick from (an assignee, a record's owner) or to find who holds a role. The kit keeps them
-  in the app's database, in tables it owns and llocal fills: `_user` (`id`, `llocal_id`,
-  `name`, `email`, `is_owner`, `gone_at`), `_user_role` (`user_id`, `role`), `_group` (`id`,
-  `llocal_id`, `name`, `gone_at`) and `_user_group` (`user_id`, `group_id`). A record points
+  `kit.Person` with `Number`, `ID`, `Name`, `Email`, `Owner`, `Roles`, `Groups`, `Outside`,
+  `Title`, `Photo` and `Has`, to pick from (an assignee, a record's owner) or to find who holds
+  a role. The kit keeps them in the app's database, in tables it owns and llocal fills: `_user`
+  (`id`, `llocal_id`, `name`, `email`, `is_owner`, `outside`, `title`, `photo`, `gone_at`),
+  `_user_role` (`user_id`, `role`), `_group` (`id`, `llocal_id`, `name`, `handle`, `gone_at`)
+  and `_user_group` (`user_id`, `group_id`). A record points
   at a person with `INTEGER REFERENCES _user(id)` and joins `_user` for the name. A row is
   never removed: someone who may no longer open the app keeps theirs with `gone_at` set,
-  and someone whose llocal account was deleted keeps their id with the name and email
-  blank. Only llocal's list of who may open the app makes someone one of `app.People`: a
+  and someone whose llocal account was deleted keeps their id with the name, email, title and
+  photo blank. Only llocal's list of who may open the app makes someone one of `app.People`: a
   signed-in visitor it doesn't name, like someone on a page open to the public, still has a
   `Number` and their identity's roles in `kit.CurrentUser(r)`, with a row that stays gone
   until a list names them. Read these tables; never write them.
+- **Faces, titles and handles** are people's and groups' own on llocal, which tells the app
+  when one changes. `Person.Photo` is an address for the app's own pages, a square of 128
+  pixels: `<img src="/_llocal/photo?person=...&v=...">`, `""` for someone with none, so draw
+  their initials then, and when it doesn't load. Someone invited who isn't at the company has
+  neither until they first open the app. `_user.photo` holds its version
+  (`kit.PhotoAt(id, version)` makes the address). `_group.handle` is a group's short name for
+  mentions, like `design` for @design, `""` for none. An app is told the groups its rules and
+  roles name, or every one of its company's with `all_groups`.
+- `app.OnEnded(func(ctx context.Context, sessions []string) error {...})` is told which sign-ins
+  ended, by the names `kit.CurrentUser(r).Session` had: signed out anywhere on llocal, signed out
+  by the app's owner, or run out: as old as the app's company lets a sign-in be, 30 days old, or
+  not made again for 7 days once Microsoft, Google or a company's sign-in had to vouch for the
+  person again, as it does every 12 hours. Made again before that, it keeps its name. Drop what
+  the app keeps for one, like a browser it sends notifications to. An error has llocal say it
+  again later. An app that sleeps is told when it next runs.
 - `app.Tool("POST /api/orders", kit.Tool{...})` gives a route to people's AI agents as a
   tool ("Tools for AI agents").
 - `app.Link("crm").Call(...)` calls a linked app's tool, and `app.Mail(...)` mails one of the
@@ -268,6 +292,8 @@ func listOrders(app *kit.App) http.HandlerFunc {
   llocal's own call to that path on the app's timetable, so nobody else can run it, even on
   a page open to the public:
   `app.With(app.Scheduled).Post("/api/tasks/send-reminders", sendReminders(app))`.
+- `app.WakeAt(ctx, name, at)` has llocal call the app at a time of its own, which `app.OnAlarm`
+  answers ("Naps, live pages and alarms").
 - `kit.JSON(w, status, v)` writes JSON.
 - `app.URL` is the app's public address, for links in emails.
 
@@ -294,8 +320,8 @@ which page. The app never sees a password.
     sent for someone who holds none.
   - `X-LLocal-Identity`: the same facts as a signed token (an EdDSA JWT, keys in
     `$LLOCAL_JWKS`; its claims are `sub`, `email`, `name`, `groups`, `company`, `guest`,
-    `owner`, `roles` for someone who holds one and, on an agent's call, `agent`), for apps
-    that want to check it themselves.
+    `outside`, `owner`, `roles` for someone who holds one, `sid`, which names the browser's sign-in, and,
+    on an agent's call, `agent`), for apps that want to check it themselves.
   - `X-LLocal-Schedule`: on llocal's scheduled calls only, which have no person, a signed
     token (an EdDSA JWT whose header's `typ` is `llocal-schedule+jwt`, keys in
     `$LLOCAL_JWKS`) with the app's host name in `aud`, the path called in `path`, and `exp`,
@@ -303,10 +329,12 @@ which page. The app never sees a password.
     without it.
 - **The front end:** `GET /_llocal/me` answers
   `{"id", "email", "name", "groups", "company", "guest", "owner", "roles"}`. "Sign out" is a link to
-  `/_llocal/logout`. `GET /_llocal/apps` and `GET /_llocal/search?q=` are the person's other
-  apps ("Linked apps, search and mail").
+  `/_llocal/logout`. `GET /_llocal/apps`, `/_llocal/search?q=` and `/_llocal/cards?address=` are
+  the person's other apps ("Linked apps, search and mail").
 - **The app's page on llocal:** a link to `/_llocal/app?tab=people` takes an owner to the
   app's People tab on llocal, where they give people its roles (`/_llocal/app` to its page).
+  With `&invite=` an address and `&note=` a few words that go on from "Dana invited you", like
+  `to #launch`, it asks the owner to invite someone, and the invitation says it.
 - **llocal's account button:** on llocal, each page a signed-in person opens gets a small
   button in its bottom-left corner that says who is signed in and signs them out. Keep that
   corner clear of fixed controls. The app's owner can turn the button off in the app's
@@ -316,7 +344,8 @@ which page. The app never sees a password.
 - `company` is the id of the company the app belongs to, or of the personal space it was
   made in. `guest` is true for anyone who isn't one of its people: at a company, someone
   from outside it; in a personal space, anyone but its owners. When anyone can sign up to
-  the app, everyone who does is a guest. `owner` is true for the app's own owner and
+  the app, everyone who does is a guest. `outside` (`Outside` in Go) is the same at a
+  company and never true in a personal space. `owner` is true for the app's own owner and
   co-owners: the people who run it on llocal. What only they may do in the app (its
   settings, say) is checked against it, in the server.
 
@@ -382,9 +411,9 @@ A new person's id is their llocal id here, since the ids are text. Where the old
 numbers (`INTEGER PRIMARY KEY`), leave `id` out of the `INSERT` and SQLite gives the next one.
 
 - **Everyone who may open the app:** llocal sends a kit app a signed `POST` to
-  `/_llocal/people` after it starts and after any change: each person's id, name, email,
-  whether they own it, their roles and their groups. The kit takes it (`app.People`); a kept
-  app gets none.
+  `/_llocal/people` after it starts and after any change: each person's id, name, email, title
+  and photo, whether they own it or are from outside the company, their roles and their groups.
+  The kit takes it (`app.People`); a kept app gets none.
 
 ### Who may do what
 
@@ -425,6 +454,48 @@ the person's with `kit.CurrentUser(r).Has` (`X-LLocal-Roles` in a kept app):
 4. Leave the old role column in its table, for the data copy; the server stops reading it.
 5. Tell the person the roles the app declares, that they give them out on the app's People
    tab, and which screens went.
+
+## Naps, live pages and alarms
+
+An app nobody has used for five minutes naps, unless its plan keeps it awake, and wakes on the next
+request. A nap stops the app's own clock, so nothing in it runs by itself, but not its connections.
+
+**A stream of events outlives a nap.** A page may keep one open all day (`text/event-stream`, read
+with `EventSource`). By itself it doesn't keep the app awake. When the app has said nothing on it
+for half a minute, llocal sends a comment line, always between two of the app's events, so nothing
+on the way closes it. What the app says once a request has woken it arrives there. This holds for a
+stream that isn't compressed, has no `Content-Length`, and has said something, so send a line as it
+opens (`:` and an empty line). A new version ends every stream, and so may a day with nobody there:
+the browser opens it again, and the page asks for what it missed.
+
+**Signals.** A page that says "somebody is typing" or "read up to here" makes many small requests.
+`"signals": ["/api/typing"]` in `llocal.json` has llocal count them as use and not list each in the
+app's log. That holds for a signed-in person's request of up to 1 KB, answered with success and up to
+1 KB; any other to that path is listed.
+
+**Alarms.** What is due at a time the app works out, like a reminder or a message to send later, is
+kept in the app's own table, with one alarm set for the next of it:
+
+```go
+app.OnAlarm(func(ctx context.Context, names []string) error {
+	return sendWhatIsDue(ctx, app) // by the table, then WakeAt for the next
+})
+
+if err := app.WakeAt(ctx, "reminders", next); err != nil && !errors.Is(err, kit.NotHere) {
+	return err
+}
+```
+
+- llocal calls once, at the first whole minute that isn't before the time, with the names of all that
+  is due, and wakes the app for it.
+- Setting a name again replaces it, and the zero time takes it back. An app has 300 at most.
+- An alarm stays through a restart and a new version. If the app doesn't answer in five minutes, or
+  `OnAlarm` returns an error, llocal calls again after 1, 2, 4, 8 and 16 minutes, and then no more.
+- A call can come late, as when the app was offline or isn't live yet, and now and then twice. So do
+  what the table says is due, not what the names say.
+- Set the alarm again when the app starts: going back to an earlier version brings back that day's
+  data, and not its alarms.
+- `kit.NotHere` means nothing keeps alarms for this copy, like a preview or one `llocal-check` runs.
 
 ## Tools for AI agents
 
@@ -612,14 +683,14 @@ case said.Failed:
 }
 ```
 
-- `app.Links(ctx)` lists the linked apps: each one's `Slug`, `Name` and `Address`. It is empty
+- `app.Links(ctx)` lists the linked apps, one of each slug: each one's `Slug`, `Name` and `Address`. It is empty
   where the app has no way to others, like a preview, so an app works without any.
 - **With `r`, the call is made as the person** the app is serving, and does what they may do in
   the linked app. Make it while `r` is served, within a minute. The linked app sees them in
   `kit.CurrentUser(r)`, with `Via` the calling app's slug.
 - **With `nil` in place of `r`, nobody is present**: a job tells the other app something. The
   linked app sees `kit.CurrentMachine(r)`, with the calling app's slug and the roles its own
-  `llocal.json` names in `link_roles`, and no `CurrentUser`. An app that names `link_roles`
+  `llocal.json` gives that app in `link_roles`, and no `CurrentUser`. An app that names `link_roles`
   checks both in the routes of its tools:
 
   ```go
@@ -661,6 +732,70 @@ search across apps:
   one and asks it alone. An app that isn't ready-made is asked only once the person has opened it.
   Ask on Enter or after a pause, not at each key.
 
+**Cards.** A link to a page of any app here, ready-made or not, shows as a card where it is
+pasted in another, once the app has a tool named `cards` on a `GET`. It takes `addresses`, up to
+20 pages of the app, and answers a list just as long: each page's card as the person may see it,
+or `null` (`link` is `llocal.app/kit/link`):
+
+```go
+app.Get("/api/cards", func(w http.ResponseWriter, r *http.Request) {
+	cards := []*link.Card{}
+	for _, address := range r.URL.Query()["addresses"] {
+		cards = append(cards, orderCard(r, strings.TrimPrefix(address, app.URL+"/orders/")))
+	}
+	kit.JSON(w, http.StatusOK, cards)
+})
+app.Tool("GET /api/cards", kit.Tool{Name: "cards", Description: "What links to orders show, in the same order: a card, or null.",
+	Input: struct {
+		Addresses []string `json:"addresses" jsonschema:"the orders' addresses"`
+	}{}})
+```
+
+```json
+[{"address": "/orders/7", "kind": "Order", "title": "40 chairs for Acme", "status": "Packed", "tone": "progress",
+  "whose": {"id": "u_1", "name": "Maya"}, "facts": [["Due", "14 Jan"]]}, null]
+```
+
+`tone` is `todo`, `progress`, `done`, `out` or `dropped`. There may be a `key` people know it by, like
+`PAY-12`, five `facts`, and three `acts`: `{"tool", "title", "args", "asks"}`, tools of the app the person
+may use on it now, shown only in an app linked to it. An app that isn't ready-made is asked only
+once the person has opened it, and one that sleeps is woken.
+
+**What else a ready-made app asks.** Its front end asks these as it asks `/_llocal/search`, and each
+other app answers with its tool of that name, which only reads:
+
+| `GET /_llocal/` | the tool takes | it answers |
+|---|---|---|
+| `cards?address=…&address=…` | `addresses` | a list of cards, as above |
+| `talk?address=…` | `address` | the channels and threads about a page: `[{"address", "title", "kind", "people", "count", "at", "line"}]`, 20 at most, `kind` one of `channel`, `thread` or `direct` |
+| `bell` | | the person's notices: `{"count", "notices": [{"id", "address", "title", "line", "at", "read"}]}`, `count` the unread, the newest 20 |
+| `day` | | what waits for the person: `[{"address", "title", "line", "act"}]`, 5 at most |
+| `person?id=…` | `id`, a llocal id | who somebody is there: `[{"line", "address"}]`, 2 at most |
+
+- For `cards` the page gets one map, from each address to its card: `null` where the person has
+  none to see, and no entry where the app didn't answer in time. The app's own pages are `null`,
+  since it can ask itself, and so is an address past 2,000 characters.
+- The rest answer as `/_llocal/search` does, with `"answer"` in place of `"results"`. They reach
+  only ready-made apps that never ran changed code and list the person among their people, not
+  one that is only open to anyone who signs up.
+- The rest don't count as use. An app that is paused answers and goes back to its nap, and one
+  that is fast asleep isn't started: it says `"asleep": true`. A sleeping app's cards start it.
+- A person's pages may ask for cards 120 times a minute, and for each of the rest 30.
+
+**Ringing.** So that no page asks `bell` on a timer, a ready-made app that never ran changed code says
+who has a new notice, once it is saved: `app.Rang(ctx, person.ID)`, with as many ids as there are. On
+each stream of events those people have open in their other ready-made apps llocal puts one event,
+`event: rang` with `data: {}` and no id, and the page asks again:
+
+```js
+events.addEventListener("rang", () => askBell())
+```
+
+It carries no words. Someone who may not open the app that rang is left out, and rings within a second
+go as one. An app that says `carries_notices` is also called, and woken, with their ids:
+`app.OnRang(func(ctx context.Context, people []string) error { ... })`. Anywhere else `Rang` is
+`kit.NotHere`, which an app goes on without.
+
 **Mail.** `app.Mail(ctx, person.ID, "order-7", "Order 7 has shipped", "It left today. "+app.URL+"/orders/7")`
 mails one of `app.People`, named by their llocal id, never by an address: someone at the app's
 company, or who has opened the app. The text is plain
@@ -673,7 +808,8 @@ app, and an app whose mail people mark as spam sends none for a while. A `*kit.R
 **On your computer.** Two apps, each behind its own `llocal-dev` with the same file of people,
 are linked by naming each other: `llocal-dev -addr localhost:8000 -slug orders -link
 crm=localhost:8001 -people people.json`, and the same the other way round. A message is kept in
-`mail.jsonl` in the app's data folder, a JSON object a line, and sent nowhere.
+`mail.jsonl` in the app's data folder, a JSON object a line, and sent nowhere. Alarms work there too;
+`app.Rang` is `kit.NotHere`.
 
 ## SQLite in place of Postgres or MySQL
 
@@ -1028,6 +1164,6 @@ This app runs on llocal in its standard shape; keep it that way (llocal.app/agen
   pastes a secret's value on the app's Keys page, from the link llocal's request_keys
   gives; never ask for one.
 - No timers in the server: scheduled work is a route behind app.Scheduled plus a
-  "schedules" entry.
+  "schedules" entry, and a time the app works out itself an alarm (app.WakeAt).
 - Before pushing, check it as llocal.app/agent.md says ("4. Check").
 ```

@@ -111,7 +111,11 @@ func TestRolesAndPeople(t *testing.T) {
 	}
 
 	// llocal's call: Dana stays, Lee arrives in a group, Sam was here and is gone, Kim's account was deleted.
-	ask("GET", "/api/me", identity.Claims{Subject: "u_sam", Name: "Sam", Email: "sam@acme.com"})
+	ask("GET", "/api/me", identity.Claims{Subject: "u_sam", Name: "Sam", Email: "sam@acme.com", Outside: true})
+	var outside bool
+	if a.DB.QueryRow(`SELECT outside FROM _user WHERE llocal_id = 'u_sam'`).Scan(&outside); !outside {
+		t.Error("Sam, from outside, isn't until llocal's list says so")
+	}
 	ask("GET", "/api/me", identity.Claims{Subject: "u_kim", Name: "Kim", Email: "kim@acme.com"})
 	body := `{"people": [
 	    {"id": "u_dana", "name": "Dana", "email": "dana@acme.com", "owner": true, "roles": ["Manager", "Sales"], "groups": ["g_sales"]},

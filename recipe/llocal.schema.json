@@ -86,9 +86,37 @@
       "description": "What a person may be in the app. llocal gives them out to people and groups; the app's owners hold every one; the identity carries those a person holds. The app has no roles screen of its own."
     },
     "link_roles": {
+      "oneOf": [
+        { "type": "array", "items": { "type": "string" } },
+        {
+          "type": "object",
+          "propertyNames": { "pattern": "^(\\*|[a-z0-9]+(-[a-z0-9]+)*)$" },
+          "additionalProperties": { "type": "array", "items": { "type": "string" } }
+        }
+      ],
+      "description": "The roles, from roles, that a linked app's call holds when nobody is present: one list for every app, or a list an app, by its slug, with * for the rest. An app given none has no such call taken."
+    },
+    "signals": {
       "type": "array",
-      "items": { "type": "string" },
-      "description": "The roles, from roles, that a linked app's call holds when nobody is present. An app that names none takes no such call."
-    }
+      "items": { "type": "string", "pattern": "^/." },
+      "description": "Paths whose small requests llocal counts and doesn't list in the app's log, like /api/typing."
+    },
+    "keyed_paths": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "key"],
+        "properties": {
+          "path": { "type": "string", "pattern": "^/." },
+          "key": { "enum": ["path", "authorization"] }
+        }
+      },
+      "description": "Public paths whose callers carry a key of the app's own: in the path right after it, or in the Authorization header. A key the app says is good has a limit of its own, and one in a path stays out of llocal's log."
+    },
+    "own_apps": { "type": "string", "description": "The one tool the company's other apps may call with nobody present, once someone at the app has let them. An app that names none takes no such call." },
+    "carries_notices": { "type": "boolean", "description": "The app rings for its people's other ready-made apps: llocal tells it when one of them has a notice for somebody." },
+    "all_groups": { "type": "boolean", "description": "The app is told every group of its company, not only those its rules and roles name." },
+    "clear_on_sign_out": { "type": "boolean", "description": "Signing out clears what the browser keeps for the app." }
   }
 }

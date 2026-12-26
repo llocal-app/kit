@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -63,12 +64,14 @@ func keepMail(file string, people []testPerson, m link.Mail) error {
 }
 
 // as is the test person a request comes from: the one the switch's cookie names.
-func (f *front) as(r *http.Request) identity.Claims {
+func (f *front) as(r *http.Request) identity.Claims { return f.person(r).claims(f.host, f.rec) }
+
+func (f *front) person(r *http.Request) testPerson {
 	i := 0
 	if c, err := r.Cookie("llocal_dev_as"); err == nil {
 		i, _ = strconv.Atoi(c.Value)
 	}
-	return f.people[min(max(i, 0), len(f.people)-1)].claims(f.host, f.rec)
+	return f.people[min(max(i, 0), len(f.people)-1)]
 }
 
 func (f *front) handler() http.Handler {
@@ -86,6 +89,8 @@ func (f *front) handler() http.Handler {
 		c := f.as(r.In)
 		if door != "" && (p == door || strings.HasPrefix(p, door+"/")) {
 			c.Agent = "llocal-dev"
+		} else {
+			c.Session = session(c)
 		}
 		f.sign(r.Out.Header, c)
 	}}
@@ -107,10 +112,16 @@ func (f *front) handler() http.Handler {
 		json.NewEncoder(w).Encode(map[string]any{"id": p.Subject, "email": p.Email, "name": p.Name, "groups": p.Groups, "company": p.Company, "guest": p.Guest, "owner": p.Owner, "roles": p.Roles})
 	})
 	mux.HandleFunc("GET /_llocal/apps", func(w http.ResponseWriter, r *http.Request) { f.links.Apps(w) })
-	mux.HandleFunc("GET /_llocal/search", func(w http.ResponseWriter, r *http.Request) {
-		f.links.Search(w, r, siblings.Caller{Email: f.as(r).Email})
-	})
+	for _, word := range link.Words {
+		mux.HandleFunc("GET /_llocal/"+word, func(w http.ResponseWriter, r *http.Request) {
+			f.links.Ask(w, r, word, siblings.Caller{Email: f.as(r).Email})
+		})
+	}
+	mux.HandleFunc("GET "+identity.PhotoPath, f.photo)
 	mux.HandleFunc("/_llocal/logout", func(w http.ResponseWriter, r *http.Request) {
+		if err := run.Ended(f.app.String(), f.host, "dev", f.key, []string{session(f.as(r))}); err != nil {
+			log.Printf("telling the app a session ended: %v", err)
+		}
 		w.Write([]byte("llocal-dev keeps everyone signed in as " + f.as(r).Name + ". On llocal, this signs the person out; here, switch person at /_llocal/switch.\n"))
 	})
 	mux.HandleFunc("GET /_llocal/switch", func(w http.ResponseWriter, r *http.Request) {
@@ -140,8 +151,8 @@ func (f *front) sign(h http.Header, c identity.Claims) {
 func (f *front) linked(w http.ResponseWriter, r *http.Request, who siblings.Caller) {
 	i := slices.IndexFunc(f.people, func(p testPerson) bool { return p.Email == who.Email })
 	switch {
-	case who.Nobody && len(f.rec.LinkRoles) == 0:
-		http.Error(w, "it takes no calls with nobody present: its llocal.json names no link_roles", http.StatusForbidden)
+	case who.Nobody && len(f.rec.LinkedRoles.For(who.Via)) == 0:
+		http.Error(w, "it takes no calls with nobody present: its llocal.json names no link_roles for "+who.Via, http.StatusForbidden)
 		return
 	case !who.Nobody && i < 0:
 		http.Error(w, who.Email+" isn't one of its test people", http.StatusForbidden)
@@ -152,7 +163,7 @@ func (f *front) linked(w http.ResponseWriter, r *http.Request, who siblings.Call
 		run.Strip(r.Out.Header)
 		run.Whole(r)
 		if who.Nobody {
-			who.SignMachine(r.Out.Header, "dev", f.key, f.host, f.rec.LinkRoles)
+			who.SignMachine(r.Out.Header, "dev", f.key, f.host, f.rec.LinkedRoles.For(who.Via))
 			return
 		}
 		f.sign(r.Out.Header, who.Claims(f.people[i].claims(f.host, f.rec)))

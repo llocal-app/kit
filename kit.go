@@ -49,6 +49,7 @@ type App struct {
 	tools    []*tool
 	// untooled lists the routes that change things and no tool calls, for llocal's checker.
 	untooled string
+	onEnded  func(ctx context.Context, sessions []string) error
 }
 
 // User is the person signed in, as the gateway vouches for them. ID is stable and never
@@ -63,6 +64,8 @@ type User struct {
 	Groups  []string `json:"groups"`
 	Company string   `json:"company"`
 	Guest   bool     `json:"guest"`
+	// Outside: they are from outside the company the app belongs to, as Person.Outside is.
+	Outside bool `json:"outside"`
 	// Owner: the person is the app's owner or one of its co-owners.
 	Owner bool `json:"owner"`
 	// Agent is the name of the person's AI connection when the request is a tool an agent
@@ -73,6 +76,9 @@ type User struct {
 	Via string `json:"via"`
 	// Roles are the names of llocal.json's roles the person holds (Has).
 	Roles []string `json:"roles"`
+	// Session names the browser's sign-in the request came by, the same until it ends (OnEnded):
+	// "" for an agent's or a linked app's call.
+	Session string `json:"-"`
 }
 
 type userKey struct{}
@@ -141,7 +147,7 @@ func open() (*App, error) {
 		wrote:    make(chan struct{}, 1),
 		tools:    []*tool{},
 	}
-	a.Use(middleware.Recoverer, logErrors, a.roster, a.identify, a.door, a.noteWrites)
+	a.Use(middleware.Recoverer, logErrors, a.roster, a.ended, a.identify, a.door, a.noteWrites)
 	return a, nil
 }
 
@@ -252,16 +258,17 @@ func (a *App) identify(next http.Handler) http.Handler {
 			http.Error(w, "identity: "+err.Error(), http.StatusUnauthorized)
 			return
 		}
-		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest, Owner: c.Owner, Agent: c.Agent, Via: c.Via,
-			Roles: append([]string{}, c.Roles...)}
+		u := &User{ID: c.Subject, Email: c.Email, Name: c.Name, Groups: c.Groups, Company: c.Company, Guest: c.Guest, Outside: c.Outside, Owner: c.Owner, Agent: c.Agent, Via: c.Via,
+			Roles: append([]string{}, c.Roles...), Session: c.Session}
 		if err := a.know(r, u); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		ctx := context.WithValue(context.WithValue(r.Context(), userKey{}, u), tokenKey{}, token)
-		if c.Search {
-			ctx = context.WithValue(ctx, searchKey{}, true)
+		if c.Word == "" && c.Search {
+			c.Word = "search"
 		}
+		ctx = context.WithValue(ctx, wordKey{}, c.Word)
 		next.ServeHTTP(w, r.WithContext(WithCause(ctx, c.Cause)))
 	})
 }

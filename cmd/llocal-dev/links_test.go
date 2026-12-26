@@ -68,6 +68,13 @@ func startLinked(t *testing.T, ln net.Listener, slug, roles string, people []tes
 	a.Get("/api/search", func(w http.ResponseWriter, r *http.Request) {
 		kit.JSON(w, 200, []link.Result{{Title: r.URL.Query().Get("q") + " for " + kit.CurrentUser(r).Name, Address: "/deals/7", Kind: "Deal"}, {Title: "Elsewhere", Address: "https://evil.example/"}})
 	})
+	a.Get("/api/cards", func(w http.ResponseWriter, r *http.Request) {
+		cards := []*link.Card{}
+		for _, address := range r.URL.Query()["addresses"] {
+			cards = append(cards, &link.Card{Address: address, Title: "For " + kit.CurrentUser(r).Name, Acts: []link.Act{{Tool: "tell"}, {Tool: "drop"}}})
+		}
+		kit.JSON(w, 200, cards)
+	})
 	a.Post("/api/tell", func(w http.ResponseWriter, r *http.Request) { a.causes = append(a.causes, kit.Cause(r.Context())) })
 	a.Get("/ask/{tool}", func(w http.ResponseWriter, r *http.Request) {
 		said, err := a.Link(sibling.Slug).Call(r.Context(), r, r.PathValue("tool"), nil)
@@ -83,6 +90,9 @@ func startLinked(t *testing.T, ln net.Listener, slug, roles string, people []tes
 		Q     string `json:"q"`
 		Limit int    `json:"limit"`
 	}{}})
+	a.Tool("GET /api/cards", kit.Tool{Name: "cards", Description: "What links show.", Input: struct {
+		Addresses []string `json:"addresses"`
+	}{}})
 	app := httptest.NewServer(a)
 	t.Cleanup(app.Close)
 	to, _ := url.Parse(app.URL)
@@ -90,9 +100,9 @@ func startLinked(t *testing.T, ln net.Listener, slug, roles string, people []tes
 	srv := &http.Server{Handler: f.handler()}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	var all []identity.Claims
+	var all []run.Person
 	for _, p := range people {
-		all = append(all, p.claims("127.0.0.1", rec))
+		all = append(all, run.Person{Claims: p.claims("127.0.0.1", rec)})
 	}
 	if err := run.Tell(app.URL, "127.0.0.1", "dev", key, all); err != nil {
 		t.Fatal(err)
@@ -144,7 +154,10 @@ func TestTwoLinkedApps(t *testing.T) {
 		"nobody, no link_roles":   {machine(crm, "projects", "who"), "names no link_roles"},
 		"an app that isn't there": {machine(crm, "books", "who"), "No app named books is linked"},
 		"a search":                {projects.get(t, "/_llocal/search?q=acme", "1"), `"results":[{"title":"acme for Lee","address":"http://` + crm.addr + `/deals/7","kind":"Deal","line":""}]`},
-		"the apps":                {projects.get(t, "/_llocal/apps", "1"), `"here":true`},
+		"cards": {projects.get(t, "/_llocal/cards?address=https://example.com/&address=http://"+crm.addr+"/deals/7", "1"),
+			`{"http://` + crm.addr + `/deals/7":{"address":"http://` + crm.addr + `/deals/7","kind":"","key":"","title":"For Lee","status":"","tone":"","whose":null,"facts":[],"acts":[{"tool":"tell","title":"","args":null,"asks":[]}]},"https://example.com/":null}`},
+		"a word it has no tool for": {projects.get(t, "/_llocal/bell", "1"), `[]`},
+		"the apps":                  {projects.get(t, "/_llocal/apps", "1"), `"here":true`},
 	} {
 		if !strings.Contains(c[0], c[1]) {
 			t.Errorf("%s: %s, want %s", what, c[0], c[1])

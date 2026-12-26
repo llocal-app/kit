@@ -185,11 +185,15 @@ func use(t *testing.T, a *App, key ed25519.PrivateKey, c identity.Claims, name, 
 }
 
 // The door answers only a person's AI agent, in the protocol as it is now and as a client
-// that still opens with initialize speaks it.
+// that still opens with initialize speaks it, and llocal's words, each with one tool.
 func TestTheDoor(t *testing.T) {
 	a, key := notesApp(t)
 	alone := map[string]string{"Mcp-Protocol-Version": protocol}
 	meta := `"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}`
+	word := func(w string) identity.Claims { return identity.Claims{Subject: "u_1", Word: w} }
+	call := func(tool string) string {
+		return `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "` + tool + `"}}`
+	}
 	for _, tc := range []struct {
 		what   string
 		who    identity.Claims
@@ -222,6 +226,11 @@ func TestTheDoor(t *testing.T) {
 			400, `"error":{"code":-32022,"message":"Unsupported protocol version","data":{"requested":"2027-01-01","supported":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"]}}`},
 		{"an unknown method", danasAgent, map[string]string{"Mcp-Protocol-Version": protocol, "Mcp-Method": "prompts/list"}, `{"jsonrpc": "2.0", "id": 1, "method": "prompts/list", "params": {` + meta + `}}`, 404, `"code":-32601`},
 		{"an unknown tool", danasAgent, nil, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "drop_tables"}}`, 200, `"error":{"code":-32602,"message":"Unknown tool: drop_tables"}`},
+		{"a word", word("list_notes"), nil, call("list_notes"), 200, `"text":"[]"`},
+		{"a word that opens another tool", word("list_notes"), nil, call("read_long"), 200, "Unknown tool: read_long"},
+		{"a word for a tool that changes things", word("add_note"), nil, call("add_note"), 200, "Unknown tool: add_note"},
+		{"a word whose tool writes", word("count_notes"), nil, call("count_notes"), 200, "it tried to write to the app's database, which was refused"},
+		{"a search as llocal before words signs it", identity.Claims{Subject: "u_1", Search: true}, nil, call("list_notes"), 200, "Unknown tool: list_notes"},
 	} {
 		status, body := ask(a, key, tc.who, tc.header, tc.body)
 		if status != tc.status || !strings.Contains(body, tc.said) {
