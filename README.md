@@ -153,7 +153,7 @@ they only read. The full list is in
 <summary><b>Give the kit to your AI tool</b></summary>
 <br>
 
-[agent/](agent) has what each AI tool is given to host an app on llocal: the steps, a plugin, a rule file and an
+[agent/](agent) has what each AI tool is given to host a client's app on llocal: the steps, a plugin, a rule file and an
 `AGENTS.md` snippet. In Claude Code:
 
 ```bash
@@ -194,7 +194,7 @@ The same app, unchanged, in four places:
 - **`llocal-dev`** on your computer, while you build. It signs in a test person, or several to switch between.
 - **`llocal-serve`** on your computer or your server, Docker included. It lets you in alone, by password or a
   one-time link.
-- **[llocal](https://llocal.app)**, at an address like `inventory.acme.llocal.app`. It lets your team in, with the
+- **[llocal](https://llocal.app)**, for its clients, at an address like `inventory.acme.llocal.app`. It lets your team in, with the
   roles you give them.
 - **Your own proxy**, anywhere, for whoever it signs in.
 
@@ -365,7 +365,7 @@ visitor's own address used, for counting tries too.
 
 **What it isn't.** `llocal-serve` is for one person. People and their sign-in, groups and who holds which role, a
 company's own sign-in (OpenID Connect, SAML), directory sync, company verification, backups, updates, sleeping
-when nobody uses the app, and a sandbox around it are not here. That is what llocal does.
+when nobody uses the app, and a sandbox around it are not here. That is what llocal does for its clients.
 
 </details>
 
@@ -373,7 +373,7 @@ when nobody uses the app, and a sandbox around it are not here. That is what llo
 <summary><b>On llocal</b></summary>
 <br>
 
-llocal hosts apps in this shape at an address like `inventory.acme.llocal.app`, with sign-in in front: people sign
+llocal hosts its clients' apps in this shape, at an address like `inventory.acme.llocal.app`, with sign-in in front: people sign
 in before they reach the app, and the app is told who they are, the roles they hold, and everyone who may open
 it. Its owners choose who can open it (chosen people, groups, or everyone at the company) and who holds which
 role. The company's IT sees every app, who owns it, who can open it and the audit log, in one place. See

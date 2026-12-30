@@ -9,11 +9,12 @@ Fetch https://llocal.app/agent.md and follow it step by step. It is the source o
 steps, then llocal's standard shape with a before and after for each common kind of app.
 The work is a loop: scan, change, check, upload, repeat. In short:
 
-1. `whoami`, then `survey_checklist`: write `survey.json` describing the project as it is,
+1. `whoami`, which lists the person's apps: llocal makes them, so one that isn't there is asked
+   of llocal first. Then `survey_checklist`: write `survey.json` describing the project as it is,
    and get llocal's plan for it.
 2. Show the person the plan (what is left, and what llocal's AI would spend converting it),
-   ask for the name and who should open it, and wait for their go-ahead. Then
-   `create_app`, and upload the project as it is: llocal scans every upload.
+   ask who should open it, and wait for their go-ahead. Then upload the project as it is:
+   llocal scans every upload.
 3. `get_brief`: the changes to make, in order. Make them in a new branch, give each route of
    a server on the kit a tool for the person's AI agent (`app.Tool`), and add the "Hosting
    (llocal)" section to `CLAUDE.md`.
@@ -35,7 +36,7 @@ Always:
 - Say which model you are before you change code. Rewriting the server needs Claude Opus or
   Sonnet; Haiku does only the scan, the plan, `llocal.json` where that is all, and the upload.
 - llocal's own agent (`request_convert`) converts an app for the prompts `get_plan`'s
-  estimate names, out of the person's (Free has 5 in all); with too few, it is refused and you
+  estimate names, out of their company's for the month; with too few, it is refused and you
   do the work from `get_brief`. It works on llocal's side, usually in 10 to 30 minutes, and only
   if the person chooses it: ask them, and call it only after they say yes.
 - When `deployment_status` carries an `offer`, llocal's checks failed twice: stop and ask the
