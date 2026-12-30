@@ -261,7 +261,8 @@ declares. `llocal-serve` also:
 - calls `llocal.json`'s `schedules` on their timetable, signed as the app's `Scheduled` expects, in the time zone
   `TZ` names,
 - calls the app at the times it asks to be (`app.WakeAt`), kept in `alarms.json` beside the config,
-- opens `public_paths` to anyone, signed out, up to 600 reads and 60 other requests a minute from each address,
+- opens `public_paths` to anyone, signed out, up to 600 reads and 60 other requests a minute from each address (600 of either
+  by a key the app says is good),
   as llocal does,
 - opens `machine_paths` to a request with a key in `X-LLocal-Key`: `llocal-serve key` makes one, shown once,
 - opens the app's tools at `/_mcp` to an AI agent with a token as `Authorization: Bearer`: `llocal-serve token`

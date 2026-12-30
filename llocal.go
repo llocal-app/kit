@@ -52,7 +52,10 @@ func (a *App) asks(ctx context.Context, path string, in any) error {
 	if a.link == "" {
 		return NotHere
 	}
-	err := a.ask(ctx, http.MethodPost, path, in, nil)
+	return orNotHere(a.ask(ctx, http.MethodPost, path, in, nil))
+}
+
+func orNotHere(err error) error {
 	var no *Refused
 	if errors.As(err, &no) && no.Status == http.StatusNotFound {
 		return NotHere

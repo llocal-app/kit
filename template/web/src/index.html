@@ -5,8 +5,23 @@
   <title>Team list</title>
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141720" data-look="dark" media="not all">
   <meta name="theme-color" content="#f6f7f9">
   <link rel="icon" href="data:,">
+  <!-- Light or dark, before the first paint, for an app that asks for both: <html data-look="device"> (DESIGN.md). -->
+  <script>
+    (page => {
+      if (!page.dataset.look) return;
+      const outside = matchMedia('(prefers-color-scheme: dark)'), [dark] = document.getElementsByName('theme-color');
+      const show = () => {
+        page.dataset.look = localStorage.getItem('look') ?? (outside.matches ? 'dark' : 'light');
+        dark.media = page.dataset.look === 'dark' ? 'all' : 'not all';
+      };
+      outside.addEventListener('change', show);
+      addEventListener('storage', show);
+      show();
+    })(document.documentElement);
+  </script>
 </head>
 <body>
   <app-root></app-root>

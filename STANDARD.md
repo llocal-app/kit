@@ -136,7 +136,7 @@ names, if the person chooses it when asked.
 | `start` | runs the server. Required unless static. |
 | `migrate` | brings the database up to date before each start. Kit apps leave it out: the kit migrates at start. |
 | `port` | the port the server listens on. llocal sets `$PORT` to it. Required unless static. |
-| `static` | the folder of built front-end files, like `dist`, `build` or `out` (`.` for a static app that is a single `index.html` at the root). Required for static apps. A kit app serves it, with `index.html` for any path that is not a file. |
+| `static` | the folder of built front-end files, like `dist`, `build` or `out` (`.` for a static app that is a single `index.html` at the root). Required for static apps. A kit app serves it, with `index.html` for any path that is not a file; a script, style or picture that isn't there is a 404. Browsers ask for each file anew and keep only those with a hash in their name. |
 | `persistent` | files or folders inside a kept app that must survive restarts, like `uploads`. |
 | `build_settings` | public settings the front-end build bakes in. They must start with `VITE_`, `NEXT_PUBLIC_`, `PUBLIC_` or `REACT_APP_`. Anyone can read them in the browser. |
 | `secrets` | names of secrets the server reads from its environment. Never a public prefix, and never a name llocal sets itself (`PORT`, `HOST`, `TZ`, `PATH`, `HOME`, `TMPDIR` or one starting `LLOCAL_`). |
@@ -147,8 +147,9 @@ names, if the person chooses it when asked.
 | `roles` | what a person may be in the app, each `{ "name", "title", "about", "default" }`: `name` is what the identity carries and the server checks, a word like `Sales`; `title` is its name for people; `about`, a line on what it is for. At most one is the `default`, which a person given none holds. One named `guest`, if there is one, is held in its place by someone from outside the app's company given none, so they are never taken for a member. llocal gives roles out on the app's People tab, to a person or a group, and they add up; the app's owner and co-owners hold every one, `guest` too, so check for the role that may, never for `guest`. Not for a static app. An app with no `roles` has none, and is told none. |
 | `link_roles` | the roles, from `roles`, that a linked app's call holds when nobody is present ("Linked apps, search and mail"): one list for every app, like `["Reporter"]`, or a list an app, by its slug, with `"*"` for the rest, like `{ "crm": ["Reporter"], "*": [] }`. An app given none, or not named where there is no `"*"`, has no such call taken. |
 | `signals` | paths whose small requests llocal counts and doesn't list in the app's log, like `/api/typing` ("Naps, live pages and alarms"). A path also covers the paths below it. |
-| `keyed_paths` | `{ "path", "key" }`: a path of `public_paths` whose callers carry a key of the app's own, in the path right after it (`"path"`) or in the `Authorization` header (`"authorization"`). |
-| `own_apps` | the one tool the company's other apps may call with nobody present, once someone at the app has let them. |
+| `keyed_paths` | `{ "path", "key" }`: a path of `public_paths` whose callers carry a key of the app's own, in the path right after it (`"path"`) or in the `Authorization` header (`"authorization"`) ("Keys of the app's own"). |
+| `own_apps` | the one tool the company's own apps, those that aren't ready-made, may call with nobody present, once someone at the app has let each in ("Apps of the company's own"). |
+| `called_back` | the path, and those below it, where an app that let this one in by its `own_apps` may call it back with nobody present, like `/hooks/chat`. |
 | `carries_notices` | `true` for an app that rings for its people's other ready-made apps: llocal tells it who has a new notice in one of them (`app.OnRang`). |
 | `all_groups` | `true` for an app that is told every group of its company, not only those its rules and roles name. |
 | `clear_on_sign_out` | `true` for an app whose stored data in the browser goes when a person signs out. |
@@ -322,6 +323,9 @@ which page. The app never sees a password.
     `$LLOCAL_JWKS`; its claims are `sub`, `email`, `name`, `groups`, `company`, `guest`,
     `outside`, `owner`, `roles` for someone who holds one, `sid`, which names the browser's sign-in, and,
     on an agent's call, `agent`), for apps that want to check it themselves.
+  - `X-LLocal-Machine`: only on a call back from an app that let this one in ("Apps of the
+    company's own"), which has no person, a signed token like the next, its `typ`
+    `llocal-machine+jwt`, with the calling app's `id` and `address`, and its `app` if it is ready-made.
   - `X-LLocal-Schedule`: on llocal's scheduled calls only, which have no person, a signed
     token (an EdDSA JWT whose header's `typ` is `llocal-schedule+jwt`, keys in
     `$LLOCAL_JWKS`) with the app's host name in `aud`, the path called in `path`, and `exp`,
@@ -337,10 +341,10 @@ which page. The app never sees a password.
   `to #launch`, it asks the owner to invite someone, and the invitation says it.
 - **llocal's account button:** on llocal, each page a signed-in person opens gets a small
   button in its bottom-left corner that says who is signed in and signs them out. Keep that
-  corner clear of fixed controls. The app's owner can turn the button off in the app's
-  settings, which suits an app with its own Sign out; llocal turns it off for an app made
-  from the kit's template, whose own menu does the same. A page whose Content-Security-Policy
-  keeps same-origin scripts out goes without it.
+  corner clear of fixed controls. It is dark on a page whose `color-scheme` is. The app's
+  owner can turn the button off in the app's settings, which suits an app with its own Sign
+  out; llocal turns it off for an app made from the kit's template, whose own menu does the
+  same. A page whose Content-Security-Policy keeps same-origin scripts out goes without it.
 - `company` is the id of the company the app belongs to, or of the personal space it was
   made in. `guest` is true for anyone who isn't one of its people: at a company, someone
   from outside it; in a personal space, anyone but its owners. When anyone can sign up to
@@ -496,6 +500,24 @@ if err := app.WakeAt(ctx, "reminders", next); err != nil && !errors.Is(err, kit.
 - Set the alarm again when the app starts: going back to an earlier version brings back that day's
   data, and not its alarms.
 - `kit.NotHere` means nothing keeps alarms for this copy, like a preview or one `llocal-check` runs.
+
+## Keys of the app's own
+
+A page open to anyone takes 600 reads and 60 other requests a minute from each address, which is too
+few for a monitoring server or a bot. An app that gives such callers a key of its own says where they
+show it: `"keyed_paths": [{ "path": "/hooks/in", "key": "path" }]` for `/hooks/in/<key>`, all that
+follows the path being the key, or `"authorization"` for a header.
+
+- An answer to a good key carries the header `X-LLocal-Key: good`, which llocal takes off. From then on
+  that key counts by itself, 600 requests a minute, until an answer to it comes without the header.
+  llocal goes by nothing else, not the answer's status, so say it only once the key was checked, and
+  only for the exact path you gave out: a key in a path is all that follows, so `/hooks/in/<key>/x`, if that were good
+  too, would count apart. One in the header is its last word.
+- llocal's log of the app's requests, and its pages, have a path up to the key, also once the app is back on a version
+  that doesn't name it. The line the kit writes for a failure does while the version that runs names it. Don't
+  log a key yourself.
+- An address given to a script while the app was still at its temporary one (`inventory--acme.llocal.app`)
+  goes on working on open pages.
 
 ## Tools for AI agents
 
@@ -710,6 +732,47 @@ case said.Failed:
 - With nobody present, both apps must be live, and the linked app not kept to a work network.
 - A link lasts while both apps run the code their makers published. Once a changed version ran, or
   was previewed, an app has no links again; a fresh install has.
+
+### Apps of the company's own
+
+Any other app of the company, one people made or a changed copy, has no links. It may call one tool of an
+app that opens it to such apps, like posting in a chat, once somebody there let it in:
+
+```go
+said, err := app.CallAt(ctx, "https://chat.acme.llocal.app", map[string]any{"channel": "#stock", "text": "12 left"})
+```
+
+- The first call asks to be let in, and until somebody does, each is a `*kit.Refused` that says so. Both
+  apps must be live.
+- An app that keeps its own server sends the same as JSON, `POST $LLOCAL_LINK/own/call` with `{"to": "https://chat.acme.llocal.app",
+  "args": {...}}`, and gets `{"text", "failed"}`, or `{"error"}` with a status of 400 or more.
+- What it sends and what is answered are each 64 KB of JSON at most. A longer answer is a refusal that says so, and the
+  call was made all the same, so don't make it again.
+- To be called back, it names where in `called_back`. The call is a `POST` with no person, answered in
+  50 seconds. **Others reach that path too**, a signed-in person's browser for one, so answer only the app you
+  expect, by its `ID`, or by `App` if it is ready-made. For a person `kit.CurrentMachine(r)` is nil:
+
+  ```go
+  if m := kit.CurrentMachine(r); m == nil || m.App != "chat" {
+  	http.Error(w, "Only the chat calls this.", http.StatusForbidden)
+  	return
+  }
+  ```
+
+  An app that keeps its own server checks the `X-LLocal-Machine` token's signature, `aud` and `exp`, and its `app` or `id`.
+
+**In the app that is called**, `"own_apps": "post_message"` names the tool, on any route.
+
+- `app.OwnApps(ctx)` lists those that asked: `ID`, `Name`, `Address` and `State`, which is `asked`, `in` or `out`. llocal
+  asks nobody, so show them on a page to whoever decides, **with the address**: anyone names an app as they like.
+- `app.LetIn(ctx, r, id, true)` lets one in, in the request of the person who says so, once the app checked that they may.
+  It is theirs alone to say: their AI agent's request, or another app's for them, is refused. `false` ends it, with nobody needed. It also ends, for good, when either app is deleted, suspended or
+  moved to another company.
+- In the tool's route, `kit.CurrentMachine(r)` has the caller's `ID` and `Address`. `App` is `""` and it holds no role, even if it is
+  called `crm`, so what a linked app may do isn't open to it. Check there what this caller may do, like which channel it posts in.
+- `app.CallBack(ctx, link.Back{App: id, Path: "/hooks/chat", Type: "application/json", Body: body})` calls one that was let in, with headers that start
+  with `X-` if it needs any, like a signature, while `llocal.json` names `own_apps`. The answer is that app's words.
+- Behind `llocal-serve` and `llocal-dev` there is no company: each of these is `kit.NotHere`.
 
 **Search.** An app with a tool named `search` on a `GET` is searched from the person's other
 apps, as the person. It takes `q` and `limit`, and answers a list, best first:

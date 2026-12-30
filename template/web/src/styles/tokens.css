@@ -2,8 +2,9 @@
    (set in styles.css) and a few neutrals, so changing --accent changes the app's colour
    everywhere and keeps text readable: the fill under white text and accent-coloured text are
    darkened as far as they need to be. Use these names in any rule an app adds; never a raw
-   colour, size or shadow. */
-:root {
+   colour, size or shadow. An app that asks for dark (DESIGN.md) takes dark.css's second values
+   of the same names; data-look="light" on an element keeps what is in it light all the same. */
+:root, [data-look="light"] {
   color-scheme: light;
 
   /* Neutrals: the ground every page sits on, white surfaces on it, ink in three strengths. */
@@ -20,6 +21,19 @@
   --wash: rgb(21 23 28 / 0.04);
   --wash-strong: rgb(21 23 28 / 0.07);
   --scrim: rgb(16 24 40 / 0.28);
+  /* A shadow is drawn in this: rgb(var(--shade) / 0.1). */
+  --shade: 21 23 28;
+  /* The chosen one of a few that share a wash. */
+  --raised: #fff;
+  /* What stands in for words while they load, and the light that passes over it. */
+  --bone: #e6e9ef;
+  --bone-lit: #f1f3f7;
+  /* What is under a photo or a logo, for one with nothing behind it. */
+  --plate: transparent;
+  /* What floats over the page, dark in either look: a toast. */
+  --float: #1b1e24;
+  --on-float: #f3f4f6;
+  --on-float-mute: #aeb3bd;
 
   /* The accent's roles. fill: a primary button, under white text. ink: accent text and
      icons on white or the ground. wash and tint: what is chosen or hovered. */
@@ -32,13 +46,15 @@
   --on-accent: #fff;
   --focus: var(--accent-ink);
 
-  /* Status, for badges and notices, fixed whatever the accent: text on its wash is 4.5:1 or more. */
+  /* Status, for badges and notices, fixed whatever the accent: text on its wash is 4.5:1 or more,
+     and so is --surface on the colour itself. */
   --good: #16794a;
   --good-wash: #e6f4ec;
   --warn: #8a5300;
   --warn-wash: #fbf0d9;
   --bad: #c0283a;
   --bad-wash: #fcebed;
+  --bad-fill: #c0283a;
   --bad-fill-hover: #a51f30;
   --neutral-wash: #e4e7ec;
   --info: #1f4fc4;
@@ -102,7 +118,7 @@
 }
 
 @supports (color: oklch(from red l c h)) {
-  :root {
+  :root, [data-look="light"] {
     --accent-fill: oklch(from var(--accent) min(l, 0.52) c h);
     --accent-fill-hover: oklch(from var(--accent) calc(min(l, 0.52) - 0.06) c h);
     --accent-ink: oklch(from var(--accent) min(l, 0.5) c h);

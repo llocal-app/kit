@@ -58,7 +58,8 @@ the routes in `app.routes.ts`.
   component of its own (`item-dialog.ts`). State in signals and `computed`, `inject()`,
   `input()`, `@if` and `@for`; services are `@Service()`; no NgModules, no zone.js.
 - `web/src/styles/` and `web/src/app/ui/` are the design system: use them, don't change them.
-  The app's one colour is `--accent` in `web/src/styles.css`. `llocal.json`: change it only
+  The app's one colour is `--accent` in `web/src/styles.css`. An app is light; one asked for in
+  dark sets `data-look` (DESIGN.md, "Light and dark"). `llocal.json`: change it only
   to name a secret, a schedule or the app's roles. Keep `LLOCAL-KIT-LICENSE`.
 
 ## Records and their values

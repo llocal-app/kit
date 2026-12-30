@@ -3,7 +3,7 @@ import { FormField, FormRoot, form, maxLength, min, required, validate } from '@
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import {
   AgoPipe, Avatar, BytesPipe, Choices, ClockPipe, CountPipe, DayPipe, Dialog, DurationPipe, Empty, Field, FileButton, FileValue, Icon, MoneyPipe,
-  MonthPipe, NumPipe, Period, Problem, Search, Segmented, SignedPipe, Skeleton, Stepper, Thumb, TimePipe, Toasts, Upload, addDays, quote, saving,
+  MonthPipe, NumPipe, Period, Problem, Search, Segmented, SignedPipe, Skeleton, Stepper, Thumb, Theme, TimePipe, Toasts, Upload, addDays, quote, saving,
   today, weekStart,
 } from '.';
 
@@ -29,7 +29,7 @@ type Booking = { id: number; day: string; time: string; dog: string; client: str
   imports: [
     AgoPipe, Avatar, BytesPipe, Choices, ClockPipe, CountPipe, DayPipe, Dialog, DurationPipe, Empty, Field, FileButton, FormField, FormRoot, Icon,
     MoneyPipe, MonthPipe, NumPipe, Period, Problem, RouterLink, RouterLinkActive, Search, Segmented, SignedPipe, Skeleton, Stepper, Thumb,
-    TimePipe, Upload,
+    Theme, TimePipe, Upload,
   ],
   styles: `
     .part { margin-bottom: var(--space-4); color: var(--ink-mute); font-size: var(--text-sm); font-weight: var(--weight-strong); }
@@ -424,6 +424,7 @@ type Booking = { id: number; day: string; time: string; dog: string; client: str
           <ui-avatar name="Sam Lee" />
           <ui-avatar name="Priya Natarajan" size="large" />
         </div>
+        <ui-theme />
         <div class="more">
           <button type="button" class="btn" (click)="limit.set(limit() + 50)">Show more</button>
           <p class="meta">Showing {{ limit() }} of {{ 120 | num }}</p>

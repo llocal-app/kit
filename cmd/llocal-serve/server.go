@@ -32,7 +32,7 @@ import (
 // kid names llocal-serve's signing key in the app's LLOCAL_JWKS.
 const kid = "serve"
 
-// keyHeader carries a machine's key.
+// keyHeader carries a machine's key, and on the app's answer to one of the app's own, "good".
 const keyHeader = "X-LLocal-Key"
 
 // A session ends after idle unused, and lifetime after it began whatever happens.
@@ -108,6 +108,8 @@ type forward struct {
 	// linked is who a linked app's call is for, in place of claims.
 	linked *siblings.Caller
 	door   bool
+	// key is the hash of the app's own key a signed-out request shows.
+	key string
 }
 
 type forwardKey struct{}
@@ -218,23 +220,28 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case !ok:
 			writeJSON(w, http.StatusUnauthorized, "that key isn't one of llocal-serve's")
 		case !slices.ContainsFunc(s.rec.MachinePaths, func(mp string) bool { return under(lp, rulePath(mp)) }) && !s.open(lp):
-			writeJSON(w, http.StatusForbidden, "a key opens llocal.json's machine_paths, and "+p+" isn't one")
+			writeJSON(w, http.StatusForbidden, "a key opens llocal.json's machine_paths, and "+s.rec.KeyedPaths.Told(p)+" isn't one")
 		default:
 			s.forward(w, r, forward{path: p, from: from})
 		}
 	default:
 		in, crossSite := s.signedIn(r, c, from)
+		key := s.rec.KeyedPaths.Key(p, r.Header.Get("Authorization"))
+		if key != "" {
+			sum := sha256.Sum256([]byte(key))
+			key = hex.EncodeToString(sum[:])
+		}
 		switch {
 		case in:
 			who := s.owner(c, "")
 			who.Session = s.sid(r, from)
 			s.forward(w, r, forward{path: p, from: from, claims: &who})
-		case s.open(lp) && !s.opens.ok(from.limitKey().String(), isSafe(r), time.Now()):
+		case s.open(lp) && !s.opens.ok(key, from.limitKey().String(), isSafe(r), time.Now()):
 			w.Header().Set("Retry-After", "60")
 			s.refuse(w, r, http.StatusTooManyRequests, "Too many requests", `<p>Wait a minute, then try again.</p><a class="button" href="">Try again</a>`)
 		case s.open(lp):
 			if s.stranger(w, r) {
-				s.forward(w, r, forward{path: p, from: from})
+				s.forward(w, r, forward{path: p, from: from, key: key})
 			}
 		case crossSite:
 			s.refuse(w, r, http.StatusForbidden, "Another site started this", "<p>Only the app's own pages can change things in it.</p>")
@@ -617,9 +624,12 @@ func ours(name string) bool {
 }
 
 // modify keeps the app from setting llocal-serve's cookies, and keeps what the person is
-// shown out of shared caches unless the app says otherwise.
+// shown out of shared caches unless the app says otherwise. It hears whether the key a request
+// showed is good.
 func (s *server) modify(resp *http.Response) error {
 	f := resp.Request.Context().Value(forwardKey{}).(*forward)
+	s.opens.judged(f.key, resp.Header.Get(keyHeader) == "good")
+	resp.Header.Del(keyHeader)
 	if f.claims != nil && resp.Header.Get("Cache-Control") == "" {
 		resp.Header.Set("Cache-Control", "private")
 	}
@@ -648,7 +658,7 @@ func (s *server) down(w http.ResponseWriter, r *http.Request, err error) {
 		s.refuse(w, r, http.StatusServiceUnavailable, "Starting", `<meta http-equiv="refresh" content="2"><p>The app is starting. This page tries again by itself.</p>`)
 		return
 	}
-	log.Printf("the app didn't answer %s %s: %v", r.Method, r.URL.Path, err)
+	log.Printf("the app didn't answer %s %s: %v", r.Method, s.rec.KeyedPaths.Told(r.URL.Path), err)
 	s.refuse(w, r, http.StatusBadGateway, "The app isn't answering", `<p>Try again in a moment. If it keeps happening, look at llocal-serve's log.</p><a class="button" href="">Try again</a>`)
 }
 

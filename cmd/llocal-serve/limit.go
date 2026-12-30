@@ -92,10 +92,12 @@ func (l *limiter) passed(key string) {
 }
 
 // The requests to pages open to anyone that one address may make in a minute signed out:
-// reads, and the rest. As llocal's own gateway allows.
+// reads, and the rest. A key the app says is good (llocal.json's keyed_paths) makes openKeyed
+// of either. As llocal's own gateway allows.
 const (
 	openReads  = 600
 	openWrites = 60
+	openKeyed  = 600
 )
 
 // opens counts signed-out requests to open pages, each minute afresh, for at most tracked
@@ -104,16 +106,22 @@ type opens struct {
 	mu     sync.Mutex
 	minute int64
 	n      map[string]int
+	// good are the hashes of the keys the app last said are good, tracked at most.
+	good map[string]bool
 }
 
-// ok counts a request from at, and is false once at is past its minute's limit.
-func (o *opens) ok(at string, read bool, now time.Time) bool {
+// ok counts a request that shows key, by the key if it is good, else by at, and is false once
+// that is past its minute's limit.
+func (o *opens) ok(key, at string, read bool, now time.Time) bool {
 	limit := openReads
 	if !read {
 		at, limit = at+" w", openWrites
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.good[key] {
+		at, limit = "key "+key, openKeyed
+	}
 	if m := now.Unix() / 60; m != o.minute || o.n == nil {
 		o.n, o.minute = map[string]int{}, m
 	}
@@ -122,6 +130,21 @@ func (o *opens) ok(at string, read bool, now time.Time) bool {
 	}
 	o.n[at]++
 	return o.n[at] <= limit
+}
+
+// judged keeps whether the app, answering a request that showed key, said it is good.
+func (o *opens) judged(key string, good bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch {
+	case !good:
+		delete(o.good, key)
+	case key != "" && len(o.good) < tracked:
+		if o.good == nil {
+			o.good = map[string]bool{}
+		}
+		o.good[key] = true
+	}
 }
 
 func strconvSeconds(d time.Duration) string {

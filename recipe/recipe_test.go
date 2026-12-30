@@ -59,6 +59,10 @@ func TestParse(t *testing.T) {
 		"at most one role":            `{"shape": "kept", "base": "node", "start": "x", "port": 1, "roles": [{"name": "A", "title": "A", "default": true}, {"name": "B", "title": "B", "default": true}]}`,
 		"unknown field":               `{"shape": "static", "base": "static", "static": ".", "image": "ubuntu"}`,
 		"more than one":               `{"shape": "static", "base": "static", "static": "."} {}`,
+		"a standard app's tools":      `{"shape": "kept", "base": "node", "start": "x", "port": 1, "own_apps": "post"}`,
+		"own server answers at":       `{"shape": "kept", "base": "node", "start": "x", "port": 1, "called_back": "/_LLocal/people"}`,
+		"like /hooks/chat":            `{"shape": "standard", "base": "go", "start": "./server", "port": 1, "called_back": "/*"}`,
+		"and not its door":            `{"shape": "kept", "base": "node", "start": "x", "port": 1, "mcp": "/api/mcp", "called_back": "/API/"}`,
 		"must be one of public_paths": `{"shape": "standard", "base": "go", "start": "./server", "port": 8080, "public_paths": ["/help"], "keyed_paths": [{"path": "/in", "key": "path"}]}`,
 	} {
 		if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), want) {

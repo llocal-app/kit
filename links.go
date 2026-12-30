@@ -15,15 +15,20 @@ import (
 	"llocal.app/kit/link"
 )
 
-// Machine is a linked app calling with nobody present, as llocal vouches for it.
+// Machine is another app calling with nobody present, as llocal vouches for it: a linked one, or
+// one of the company's own (OwnApps).
 type Machine struct {
-	// App is the calling app's slug, like crm.
+	// App is a linked app's slug, like crm, and "" for an app of the company's own, whatever its
+	// name is.
 	App string `json:"app"`
-	// Roles are those llocal.json's link_roles gives that app.
+	// Roles are those llocal.json's link_roles gives a linked app.
 	Roles []string `json:"roles"`
+	// ID is the calling app's llocal id, which never changes, and Address where people open it.
+	ID      string `json:"id,omitempty"`
+	Address string `json:"address,omitempty"`
 }
 
-// Has says the linked app holds role, one of llocal.json's link_roles.
+// Has says the calling app holds role, one of llocal.json's link_roles.
 func (m *Machine) Has(role string) bool { return slices.Contains(m.Roles, role) }
 
 // Refused is llocal's answer to a call or a message it didn't pass on, in words for a person.
@@ -36,7 +41,7 @@ type (
 	wordKey    struct{}
 )
 
-// CurrentMachine is the linked app a request came from with nobody present, or nil. Such a
+// CurrentMachine is the other app a request came from with nobody present, or nil. Such a
 // request has no CurrentUser.
 func CurrentMachine(r *http.Request) *Machine {
 	m, _ := r.Context().Value(machineKey{}).(*Machine)
@@ -85,21 +90,30 @@ func (a *App) Link(slug string) Linked { return Linked{a, slug} }
 //	said, err := app.Link("crm").Call(r.Context(), r, "find_company", map[string]any{"domain": "acme.com"})
 func (l Linked) Call(ctx context.Context, r *http.Request, tool string, args any) (link.Answer, error) {
 	var said link.Answer
-	c := link.Call{Slug: l.slug, Tool: tool, Cause: Cause(ctx)}
-	b, err := json.Marshal(args)
-	if err == nil {
-		dec := json.NewDecoder(bytes.NewReader(b))
-		dec.UseNumber()
-		err = dec.Decode(&c.Args)
-	}
+	named, err := arguments(tool, args)
 	if err != nil {
-		return said, fmt.Errorf("%s's arguments: %w", tool, err)
+		return said, err
 	}
+	c := link.Call{Slug: l.slug, Tool: tool, Args: named, Cause: Cause(ctx)}
 	if r != nil {
 		c.For, _ = r.Context().Value(tokenKey{}).(string)
 		c.Cause = cmp.Or(c.Cause, Cause(r.Context()))
 	}
 	return said, l.app.ask(ctx, http.MethodPost, "/call", c, &said)
+}
+
+// arguments are args, a struct or a map, by name.
+func arguments(tool string, args any) (named map[string]any, err error) {
+	b, err := json.Marshal(args)
+	if err == nil {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		err = dec.Decode(&named)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s's arguments: %w", tool, err)
+	}
+	return named, nil
 }
 
 // Mail sends text, which is plain text, to one of the people who may open the app, by their

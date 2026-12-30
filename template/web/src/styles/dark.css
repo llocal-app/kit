@@ -1,0 +1,80 @@
+/* The second values of the names in tokens.css, for a page whose data-look is dark. A surface is
+   lighter than the ground, and what floats has a light edge, since a shadow can't be seen there.
+   Paper is white: a page prints in tokens.css's values. */
+@media screen {
+  [data-look="dark"] {
+    color-scheme: dark;
+
+    --ground: color-mix(in oklab, var(--accent-fill) 5%, #111318);
+    --surface: color-mix(in oklab, var(--accent-fill) 4%, #1f2229);
+    --raised: #444a58;
+    --ink: #eceef2;
+    --ink-soft: #bfc4ce;
+    --ink-mute: #a4abb8;
+    --placeholder: #989fac;
+    --rule: rgb(255 255 255 / 0.08);
+    --rule-strong: rgb(255 255 255 / 0.15);
+    --edge: #7a818e;
+    --wash: rgb(255 255 255 / 0.045);
+    --wash-strong: rgb(255 255 255 / 0.09);
+    --scrim: rgb(4 6 10 / 0.6);
+    --shade: 0 0 0;
+    --plate: #e9ebf0;
+    --bone: #2e323c;
+    --bone-lit: #383d48;
+    --float: #3b404b;
+
+    --accent-fill: color-mix(in oklch, var(--accent) 88%, #000);
+    --accent-fill-hover: var(--accent);
+    --accent-ink: color-mix(in oklch, var(--accent) 45%, #fff);
+
+    --good: #56c08a;
+    --good-wash: #1c3329;
+    --warn: #e3ab4f;
+    --warn-wash: #382c17;
+    --bad: #ff8f97;
+    --bad-wash: #42222a;
+    --bad-fill: #c93a4a;
+    --bad-fill-hover: #b83242;
+    --neutral-wash: #343944;
+    --info: #9dbafc;
+    --info-wash: #22304f;
+
+    --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.07), 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 24px -8px rgb(0 0 0 / 0.6);
+    --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.12), 0 4px 12px rgb(0 0 0 / 0.35), 0 24px 48px -12px rgb(0 0 0 / 0.7);
+  }
+
+  /* What floats is nearer than a card: a dialog, a popover, or whatever has the class. */
+  [data-look="dark"] :is(dialog, [popover], .floats) {
+    --surface: color-mix(in oklab, var(--accent-fill) 4%, #2b2f38);
+    --raised: #4d5463;
+    --ink-soft: #cacfd9;
+    --ink-mute: #b0b7c3;
+    --edge: #868d9b;
+    --neutral-wash: #404653;
+    --bone: #3a3f4b;
+    --bone-lit: #454b58;
+  }
+
+  [data-look="dark"], [data-look="dark"] :is(dialog, [popover], .floats) {
+    --accent-wash: color-mix(in oklab, var(--accent-fill) 15%, var(--surface));
+    --accent-tint: color-mix(in oklab, var(--accent-fill) 30%, var(--surface));
+    --accent-line: color-mix(in oklab, var(--accent-fill) 65%, var(--surface));
+  }
+
+  @supports (color: oklch(from red l c h)) {
+    [data-look="dark"] {
+      --accent-fill: oklch(from var(--accent) clamp(0.47, l, 0.51) c h);
+      --accent-fill-hover: oklch(from var(--accent) calc(clamp(0.47, l, 0.51) + 0.035) c h);
+      --accent-ink: oklch(from var(--accent) max(l, 0.78) min(c, 0.11) h);
+    }
+  }
+
+  /* A browser's own dark radio button is a brown of its own. */
+  [data-look="dark"] input[type="radio"] { appearance: none; border: 1.5px solid var(--edge); border-radius: 50%; background: var(--surface); }
+  [data-look="dark"] input[type="radio"]:checked { border-color: var(--accent-ink); background-image: radial-gradient(closest-side, var(--accent-ink) 52%, #0000 calc(52% + 1px)); }
+  [data-look="dark"] :is(input:not([type="checkbox"], [type="radio"]), select, textarea):disabled { border-color: var(--rule-strong); background-color: var(--wash); }
+  /* The marks in these fields are pictures, drawn once: lighter here. */
+  [data-look="dark"] :is(select, input[type="date"], input[type="time"]) { background-blend-mode: screen; }
+}

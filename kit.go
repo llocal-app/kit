@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -30,6 +31,7 @@ import (
 
 	"llocal.app/kit/identity"
 	"llocal.app/kit/recipe"
+	"llocal.app/kit/site"
 )
 
 type App struct {
@@ -42,6 +44,7 @@ type App struct {
 	link     string
 	addr     string
 	static   string
+	keyed    recipe.Keyed
 	keys     identity.Keys
 	audience string
 	origin   string
@@ -141,19 +144,20 @@ func open() (*App, error) {
 		link:     os.Getenv("LLOCAL_LINK"),
 		addr:     net.JoinHostPort(os.Getenv("HOST"), os.Getenv("PORT")),
 		static:   rec.Static,
+		keyed:    rec.KeyedPaths,
 		keys:     keys,
 		audience: u.Hostname(),
 		origin:   u.Scheme + "://" + u.Host,
 		wrote:    make(chan struct{}, 1),
 		tools:    []*tool{},
 	}
-	a.Use(middleware.Recoverer, logErrors, a.roster, a.ended, a.identify, a.door, a.noteWrites)
+	a.Use(middleware.Recoverer, a.logErrors, a.roster, a.ended, a.identify, a.door, a.noteWrites)
 	return a, nil
 }
 
 // logErrors logs each answer of 500 or more with the first line the route wrote, so a
-// failure shows in the app's log and not only in its reply.
-func logErrors(next http.Handler) http.Handler {
+// failure shows in the app's log and not only in its reply. A key in the path stays out of it.
+func (a *App) logErrors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		h := &head{w: ww}
@@ -161,7 +165,7 @@ func logErrors(next http.Handler) http.Handler {
 		next.ServeHTTP(ww, r)
 		if ww.Status() >= http.StatusInternalServerError {
 			line, _, _ := strings.Cut(string(h.b), "\n")
-			log.Printf("%s %s answered %d: %s", r.Method, r.URL.Path, ww.Status(), line)
+			log.Printf("%s %s answered %d: %s", r.Method, a.keyed.Told(r.URL.Path), ww.Status(), line)
 		}
 	})
 }
@@ -244,7 +248,7 @@ func (a *App) identify(next http.Handler) http.Handler {
 				http.Error(w, "machine: "+err.Error(), http.StatusUnauthorized)
 				return
 			}
-			ctx := context.WithValue(r.Context(), machineKey{}, &Machine{App: m.App, Roles: m.Roles})
+			ctx := context.WithValue(r.Context(), machineKey{}, &Machine{App: m.App, Roles: m.Roles, ID: m.ID, Address: m.Address})
 			next.ServeHTTP(w, r.WithContext(WithCause(ctx, m.Cause)))
 			return
 		}
@@ -296,19 +300,35 @@ func noRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 // spa serves the front end, and index.html for any path that is not a file so the
-// front end's router can take it. Unmatched /api/ paths stay 404s.
+// front end's router can take it. Unmatched /api/ paths stay 404s, and so do files that
+// aren't there.
 func spa(dir string) http.HandlerFunc {
 	fsys := os.DirFS(dir)
-	files := http.FileServerFS(fsys)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			noRoute(w, r)
 			return
 		}
-		if fi, err := fs.Stat(fsys, strings.TrimPrefix(path.Clean(r.URL.Path), "/")); err != nil || fi.IsDir() {
-			http.ServeFileFS(w, r, fsys, "index.html")
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		fi, err := fs.Stat(fsys, name)
+		if err != nil || fi.IsDir() {
+			if site.IsFile(r, name) {
+				http.NotFound(w, r)
+				return
+			}
+			name = "index.html"
+			fi, err = fs.Stat(fsys, name)
+		}
+		if err != nil {
+			http.NotFound(w, r)
 			return
 		}
-		files.ServeHTTP(w, r)
+		f, err := fsys.Open(name)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+		site.Serve(w, r, name, fi, f.(io.ReadSeeker))
 	}
 }

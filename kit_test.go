@@ -20,7 +20,7 @@ import (
 func TestApp(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
-		"llocal.json":                `{"shape": "standard", "base": "go", "start": "./server", "port": 8080, "static": "web"}`,
+		"llocal.json":                `{"shape": "standard", "base": "go", "start": "./server", "port": 8080, "static": "web", "public_paths": ["/in"], "keyed_paths": [{"path": "/in", "key": "path"}]}`,
 		"web/index.html":             "<p>index</p>",
 		"web/app.js":                 "app()",
 		"db/migrations/001_init.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY);",
@@ -45,6 +45,7 @@ func TestApp(t *testing.T) {
 	a.Get("/api/fail", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database is locked", http.StatusInternalServerError)
 	})
+	a.Get("/in/{key}", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no room", http.StatusInternalServerError) })
 	a.Route("/api/v1", func(r chi.Router) { r.Get("/ok", func(w http.ResponseWriter, r *http.Request) {}) })
 	a.mount()
 	var logged strings.Builder
@@ -76,10 +77,12 @@ func TestApp(t *testing.T) {
 		{"/api/me", token("payroll.acme.llocal.app"), 401, "identity: token is for"},
 		{"/api/missing", "", 404, "not found"},
 		{"/api/v1/missing", "", 404, "not found"},
+		{"/in/SECRET", "", 500, "no room"},
 		{"/api/fail", "", 500, "database is locked"},
 		{"/app.js", "", 200, "app()"},
 		{"/", "", 200, "<p>index</p>"},
 		{"/notes/7", "", 200, "<p>index</p>"},
+		{"/gone.js", "", 404, "not found"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		if tc.token != "" {
@@ -95,8 +98,60 @@ func TestApp(t *testing.T) {
 			t.Errorf("GET %s: X-LLocal-Route none is %v", tc.path, none)
 		}
 	}
-	if strings.Count(logged.String(), "answered") != 1 || !strings.HasSuffix(logged.String(), "GET /api/fail answered 500: database is locked\n") {
-		t.Errorf("logged %q, want only the failure", logged.String())
+	if strings.Count(logged.String(), "answered") != 2 || !strings.Contains(logged.String(), "GET /in/ answered 500: no room\n") || !strings.HasSuffix(logged.String(), "GET /api/fail answered 500: database is locked\n") {
+		t.Errorf("logged %q, want only the failures, and no key", logged.String())
+	}
+}
+
+// A browser that has seen a later version is given the one that is there, which is older, and what isn't there is no page.
+func TestTheFrontEndIsOfTheVersionThereIs(t *testing.T) {
+	dir := t.TempDir()
+	lay := func(version string, at time.Time) {
+		for _, name := range []string{"index.html", "app.js", "logo.png", "main-4GyQy2oE.js", "about/index.html"} {
+			os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(name+" "+version), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			os.Chtimes(filepath.Join(dir, name), at, at)
+		}
+	}
+	ask := func(path string, header map[string]string) *httptest.ResponseRecorder {
+		r, w := httptest.NewRequest("GET", path, nil), httptest.NewRecorder()
+		for name, value := range header {
+			r.Header.Set(name, value)
+		}
+		spa(dir)(w, r)
+		return w
+	}
+	now := time.Now()
+	lay("2", now)
+	later := map[string]string{"/": ask("/", nil).Header().Get("ETag"), "/app.js": ask("/app.js", nil).Header().Get("ETag")}
+	lay("1", now.Add(-time.Hour))
+	opens, before := map[string]string{"Accept": "text/html,*/*;q=0.8"}, map[string]string{"If-Modified-Since": now.UTC().Format(http.TimeFormat)}
+	const anew, week = "no-cache", "private, max-age=604800"
+	for _, x := range []struct {
+		path   string
+		header map[string]string
+		status int
+		body   string
+		keeps  string
+	}{
+		{"/", nil, 200, "index.html 1", anew},
+		{"/", map[string]string{"If-None-Match": later["/"]}, 200, "index.html 1", anew},
+		{"/", before, 200, "index.html 1", anew},
+		{"/", map[string]string{"If-None-Match": ask("/", nil).Header().Get("ETag")}, 304, "", anew},
+		{"/people/ada@acme.com", nil, 200, "index.html 1", anew},
+		{"/about", nil, 200, "index.html 1", anew},
+		{"/app.js", map[string]string{"If-None-Match": later["/app.js"]}, 200, "app.js 1", anew},
+		{"/app.js", before, 200, "app.js 1", anew},
+		{"/main-4GyQy2oE.js", nil, 200, "main-4GyQy2oE.js 1", week},
+		{"/main-0000000A.js", nil, 404, "404 page not found\n", ""},
+		{"/gone/Logo.PNG", nil, 404, "404 page not found\n", ""},
+		{"/files/plan.png", opens, 200, "index.html 1", anew},
+	} {
+		if w := ask(x.path, x.header); w.Code != x.status || w.Body.String() != x.body || w.Header().Get("Cache-Control") != x.keeps {
+			t.Errorf("%s with %v: %d %q, kept by %q", x.path, x.header, w.Code, w.Body, w.Header().Get("Cache-Control"))
+		}
 	}
 }
 

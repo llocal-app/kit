@@ -86,6 +86,12 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--bad); }
 :is(input, select, textarea)[aria-invalid="true"]:focus-visible { box-shadow: 0 0 0 3px var(--bad-wash); }
 :is(input, select, textarea):disabled { background: var(--neutral-wash); color: var(--ink-mute); }
+/* The browser's own button in a file field, as .btn.small. */
+::file-selector-button {
+  min-height: 36px; margin-inline-end: var(--space-3); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-s);
+  background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-sm); font-weight: var(--weight-strong);
+  box-shadow: inset 0 0 0 1px var(--rule-strong), 0 1px 2px rgb(var(--shade) / 0.04);
+}
 select {
   appearance: none;
   padding-right: 40px;

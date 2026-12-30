@@ -1,6 +1,7 @@
 /* The app's look is the design system in styles/ (DESIGN.md says how to use it). An app sets
    its one colour here, --accent, and changes nothing else in the system. */
 @import "./styles/tokens.css";
+@import "./styles/dark.css";
 @import "./styles/base.css";
 @import "./styles/blocks.css";
 

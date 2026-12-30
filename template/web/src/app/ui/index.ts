@@ -8,6 +8,8 @@ export {
 } from './format';
 export { Icon, type IconName } from './icon';
 export { Avatar, Choices, Period, Search, Segmented, Stepper } from './controls';
+export { Look, type Choice } from './look';
 export { Empty, Problem, Skeleton } from './states';
+export { Theme } from './theme';
 export { ToastOutlet, Toasts } from './toasts';
 export { FileButton, Thumb, Upload, type FileValue } from './upload';

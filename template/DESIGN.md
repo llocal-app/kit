@@ -9,6 +9,7 @@ The system has three parts:
 
 - `web/src/styles/tokens.css`: every colour, size, space, corner, shadow and speed, as
   variables. Each colour comes from one `--accent` (set in `web/src/styles.css`).
+  `dark.css` beside it has their second values, for an app that asks for dark.
 - `web/src/styles/blocks.css`: the building blocks, as classes (`.page-head`, `.list`,
   `.btn`...). Plain elements (headings, inputs, selects, checkboxes) are already styled.
 - `web/src/app/ui/`: the blocks that need code, as components and pipes. Import them from
@@ -887,11 +888,36 @@ First match on the description's words. A colour the person names is used as wri
 | projects, planning, schedules, shifts, tasks | `#4f46e5` indigo |
 | anything else | `#2f5bd3` blue |
 
+## Light and dark
+
+An app is light. One whose description asks for dark, a night look or both gets it with one
+word in `web/src/index.html`: `<html lang="en" data-look="device">`. It is then light or dark
+as each person's device says, from the first paint. So that they can choose for themselves,
+put this in the person's menu in `app.ts`, over Sign out, and `Theme` in its imports:
+
+```html
+<ui-theme />
+```
+
+Nothing else is set for dark: every variable has a second value, and any `--accent` is made to
+read on it. What keeps a screen right in both:
+
+- Only the variables, as everywhere. On `--accent-fill` and `--bad-fill` words are
+  `--on-accent`; on a status's own colour (`--good`, `--warn`, `--bad`) they are `--surface`,
+  never white.
+- What floats is a shade lighter than a card. A dialog and a popover are by themselves; what
+  you float in another way has the class `floats`.
+- A photo needs nothing. A logo or a drawing with nothing behind it stands on `--plate`, light
+  in dark.
+- What must be seen as it will be printed or sent stays light inside a dark page with
+  `data-look="light"` on it. Paper is always light.
+- Look at every screen in both before you say it is done.
+
 ## Not supported
 
 Charts, maps, a month grid, selecting many rows, drag and drop, video, editing a photo
-(cropping, drawing on it), sending email or texts, taking payments, dark mode. Leave them out,
-and say so in your last message.
+(cropping, drawing on it), sending email or texts, taking payments. Leave them out, and say so in
+your last message.
 
 ## Never
 

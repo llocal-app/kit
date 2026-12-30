@@ -23,7 +23,7 @@ import (
 )
 
 const notes = `{"shape": "standard", "base": "go", "start": "./server", "port": 8080,
-  "public_paths": ["/help"], "machine_paths": ["/hooks/*"], "schedules": [{"path": "/api/nightly", "cron": "0 3 * * *"}],
+  "public_paths": ["/help"], "keyed_paths": [{"path": "/help/in", "key": "path"}], "machine_paths": ["/hooks/*"], "schedules": [{"path": "/api/nightly", "cron": "0 3 * * *"}],
   "roles": [{"name": "Sales", "title": "Sales rep", "default": true}, {"name": "Manager", "title": "Manager"}]}`
 
 // seen is what the app was sent.
@@ -81,6 +81,9 @@ func testServer(t *testing.T, edit func(*config)) *server {
 				s.Bad = err.Error()
 			}
 			s.Claims = &c
+		}
+		if r.URL.Path == "/help/in/k1" {
+			w.Header().Set(keyHeader, "good")
 		}
 		json.NewEncoder(w).Encode(s)
 	}))
@@ -596,13 +599,13 @@ func TestTheTriesAreBounded(t *testing.T) {
 func TestOpenPagesAreLimited(t *testing.T) {
 	s := testServer(t, withPassword)
 	for range openReads {
-		s.opens.ok("203.0.113.7/32", true, time.Now())
+		s.opens.ok("", "203.0.113.7/32", true, time.Now())
 	}
 	if w := s.do(req(http.MethodGet, "/help", elsewhere)); w.Code != http.StatusTooManyRequests {
 		t.Errorf("past %d reads: %d", openReads, w.Code)
 	}
 	for range openWrites {
-		s.opens.ok("203.0.113.8/32", false, time.Now())
+		s.opens.ok("", "203.0.113.8/32", false, time.Now())
 	}
 	if w := s.do(req(http.MethodPost, "/help", "203.0.113.8:1")); w.Code != http.StatusTooManyRequests {
 		t.Errorf("past %d writes: %d", openWrites, w.Code)
@@ -610,17 +613,28 @@ func TestOpenPagesAreLimited(t *testing.T) {
 	if got := sent(t, s.do(req(http.MethodGet, "/help", "203.0.113.8:1"))); got.Path != "/help" {
 		t.Error("reads were held up by writes")
 	}
+	for key, want := range map[string]int{"k1": http.StatusOK, "made-up": http.StatusTooManyRequests} {
+		var w *httptest.ResponseRecorder
+		for range openWrites + 2 {
+			if w = s.do(req(http.MethodPost, "/help/in/"+key, "203.0.113.9:1")); w.Header().Get(keyHeader) != "" {
+				t.Fatal("the app's word on a key went out")
+			}
+		}
+		if w.Code != want {
+			t.Errorf("past an address's limit with the key %s: %d, want %d", key, w.Code, want)
+		}
+	}
 	ck := signIn(t, s, here)
 	for range openReads {
-		s.opens.ok("127.0.0.1/32", true, time.Now())
+		s.opens.ok("", "127.0.0.1/32", true, time.Now())
 	}
 	sent(t, s.do(withCookie(req(http.MethodGet, "/help", here), ck)))
 	var o opens
 	for i := range tracked {
-		o.ok(fmt.Sprint(i), true, time.Now())
+		o.ok("", fmt.Sprint(i), true, time.Now())
 	}
-	o.ok("one more", true, time.Now())
-	if o.ok("and another", false, time.Now()); len(o.n) != tracked {
+	o.ok("", "one more", true, time.Now())
+	if o.ok("", "and another", false, time.Now()); len(o.n) != tracked {
 		t.Errorf("the open-page counts aren't capped: %d", len(o.n))
 	}
 }
@@ -744,17 +758,17 @@ func TestCookiesPerInstance(t *testing.T) {
 func TestOpenPagesShareWhenFull(t *testing.T) {
 	var o opens
 	for i := range tracked {
-		o.ok(fmt.Sprint(i), true, time.Now())
+		o.ok("", fmt.Sprint(i), true, time.Now())
 	}
 	for i := range openReads + 1 {
-		if !o.ok(fmt.Sprint("another ", i), true, time.Now()) {
+		if !o.ok("", fmt.Sprint("another ", i), true, time.Now()) {
 			t.Fatalf("new address %d was refused once the counts were full", i)
 		}
 	}
 	for range openReads {
-		o.ok("0", true, time.Now())
+		o.ok("", "0", true, time.Now())
 	}
-	if o.ok("0", true, time.Now()) {
+	if o.ok("", "0", true, time.Now()) {
 		t.Error("an address already counted lost its count once the counts were full")
 	}
 }

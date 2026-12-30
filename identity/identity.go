@@ -1,8 +1,8 @@
 // Package identity is the X-LLocal-Identity token the gateway adds to every request it
 // forwards to an app for a signed-in person, or for their AI agent, the X-LLocal-Schedule
 // token it adds to each call it makes on the app's timetable, the X-LLocal-People token on its
-// call that tells the app who may open it, and the X-LLocal-Machine token on a call from a
-// linked app with nobody present: JWTs signed with Ed25519 (alg EdDSA), each of its own type,
+// call that tells the app who may open it, and the X-LLocal-Machine token on a call from another
+// app with nobody present: JWTs signed with Ed25519 (alg EdDSA), each of its own type,
 // checked against the public keys the runner hands the app in LLOCAL_JWKS.
 package identity
 
@@ -86,11 +86,15 @@ type Claims struct {
 	Session string `json:"sid,omitempty"`
 }
 
-// Machine is a linked app's call with nobody present: to the app at Audience, its host name,
-// from the app whose slug is App, holding Roles, which the called app gives linked apps
-// (llocal.json's link_roles). It has no sub, so no identity check takes it for a person.
+// Machine is another app's call with nobody present: to the app at Audience, its host name, from
+// the app whose llocal id is ID, at Address. App is the slug of one that runs the code llocal's
+// catalog has for it, and Roles those the called app gives it (llocal.json's link_roles). An
+// app of the company's own has neither, whatever it is called. It has no sub, so no identity
+// check takes it for a person.
 type Machine struct {
 	Audience string   `json:"aud"`
+	ID       string   `json:"id,omitempty"`
+	Address  string   `json:"address,omitempty"`
 	App      string   `json:"app"`
 	Roles    []string `json:"roles"`
 	Cause    string   `json:"cause"`

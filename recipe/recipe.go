@@ -66,10 +66,13 @@ type Recipe struct {
 	// "somebody is typing".
 	Signals []string `json:"signals,omitempty"`
 	// KeyedPaths are public paths whose callers carry a key of the app's own.
-	KeyedPaths []KeyedPath `json:"keyed_paths,omitempty"`
-	// OwnApps is the one tool the company's other apps, ready-made or not, may call with nobody
-	// present, "" for none.
+	KeyedPaths Keyed `json:"keyed_paths,omitempty"`
+	// OwnApps is the one tool the company's own apps, those llocal's catalog doesn't vouch for,
+	// may call with nobody present, once someone at the app has let each in, "" for none.
 	OwnApps string `json:"own_apps,omitempty"`
+	// CalledBack is the path, and below it, where an app that let this one in by its OwnApps may
+	// call it with nobody present, "" for nowhere.
+	CalledBack string `json:"called_back,omitempty"`
 	// CarriesNotices: the app rings for its people's other ready-made apps, so llocal tells it
 	// when one of them has a notice.
 	CarriesNotices bool `json:"carries_notices,omitempty"`
@@ -77,13 +80,6 @@ type Recipe struct {
 	AllGroups bool `json:"all_groups,omitempty"`
 	// ClearOnSignOut: signing out clears what a browser keeps for the app.
 	ClearOnSignOut bool `json:"clear_on_sign_out,omitempty"`
-}
-
-// KeyedPath is a public path, and below it, where a caller shows a key: in the path itself,
-// right after Path, or in the Authorization header.
-type KeyedPath struct {
-	Path string `json:"path"`
-	Key  string `json:"key"`
 }
 
 // Role is one thing a person may be in an app, like Sales or Manager.
@@ -156,6 +152,7 @@ var (
 	reserved       = []string{"PORT", "HOST", "TZ", "PATH", "HOME", "TMPDIR"}
 	envName        = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	cronField      = regexp.MustCompile(`^[0-9*,/-]+$`)
+	toolName       = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 	roleName       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,39}$`)
 )
 
@@ -207,6 +204,8 @@ func (r *Recipe) validate() error {
 		return fmt.Errorf("static %q must be a folder inside the app, like dist", r.Static)
 	case r.Shape == "standard" && r.Static == ".":
 		return fmt.Errorf("a standard app's static folder cannot be the app's root, which would serve its code and settings: build the front end into a folder like dist")
+	case r.OwnApps != "" && (r.Shape != "standard" || !toolName.MatchString(r.OwnApps)):
+		return fmt.Errorf("own_apps %q must be one of a standard app's tools, like post_message", r.OwnApps)
 	case r.MCP != "" && r.Shape != "kept":
 		return fmt.Errorf("mcp names a kept app's own MCP path: remove it (a standard app's tools are at %s, from the kit, and a static app has none)", Door)
 	case r.MCP != "" && (!strings.HasPrefix(r.MCP, "/") || r.MCP == "/" || strings.HasPrefix(r.MCP, "/_llocal")):
@@ -279,6 +278,10 @@ func (r *Recipe) validate() error {
 		}
 	}
 	door := strings.ToLower(r.DoorPath())
+	if back := strings.TrimRight(strings.ToLower(r.CalledBack), "/*"); r.CalledBack != "" && (r.Shape == "static" || !strings.HasPrefix(back, "/") || len(back) > 200 ||
+		under(back, "/_llocal") || door != "" && (under(back, door) || under(door, back))) {
+		return fmt.Errorf("called_back %q must be a path the app's own server answers at, and not its door for AI agents, like /hooks/chat", r.CalledBack)
+	}
 	for _, p := range r.PublicPaths {
 		lp := strings.TrimRight(strings.ToLower(p), "/*")
 		switch {
@@ -302,6 +305,11 @@ func (r *Recipe) HealthPath() string {
 		return "/healthz"
 	}
 	return "/"
+}
+
+// CallsBack: p is where the app may be called back.
+func (r *Recipe) CallsBack(p string) bool {
+	return r.CalledBack != "" && under(strings.ToLower(p), strings.TrimRight(strings.ToLower(r.CalledBack), "/*"))
 }
 
 // DoorPath is the path the app answers people's AI agents at, as MCP: the kit's for a
