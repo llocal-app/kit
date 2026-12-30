@@ -20,9 +20,10 @@ import (
 // The checker calls an app's tools as the AI agent of a person the app has never seen, in
 // the protocol's newest form, in which each request stands alone.
 const (
-	agentID   = "u_llocal_check_agent"
-	agentName = "llocal-check"
-	protocol  = "2026-07-28"
+	agentID    = "u_llocal_check_agent"
+	agentName  = "llocal-check"
+	agentEmail = "agent@llocal.app"
+	protocol   = "2026-07-28"
 )
 
 // listed is a tool as the app's door lists it.
@@ -64,6 +65,12 @@ func (c *checker) tools(ctx context.Context, db string) {
 		Tools []listed `json:"tools"`
 	}
 	if door != "" {
+		if c.rec.Shape == "standard" {
+			if err := c.name(ctx); err != nil {
+				fail("the kit didn't take the list of the app's people at %s: %v", identity.PeoplePath, err)
+				return
+			}
+		}
 		header, err := c.ask(ctx, door, "tools/list", map[string]any{}, &list)
 		if err != nil {
 			hint := `it must answer MCP's tools/list and tools/call, each POST by itself with one JSON object ("Tools for AI agents" in llocal.app/agent.md)`
@@ -144,6 +151,29 @@ func (c *checker) tools(ctx context.Context, db string) {
 	}
 }
 
+// name tells the kit that the agent's person is one of the app's, as llocal does before it lets an
+// agent in: an app has nothing for somebody who isn't on that list, and lists no tool for them.
+func (c *checker) name(ctx context.Context) error {
+	body, _ := json.Marshal(map[string]any{"groups": []any{}, "forgotten": []any{}, "people": []map[string]any{
+		{"id": agentID, "name": checkName, "email": agentEmail, "owner": true, "roles": []string{}, "groups": []string{}}}})
+	now := time.Now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+identity.PeoplePath, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set(identity.PeopleHeader, identity.SignPeople("check", c.key, identity.People{
+		Audience: c.audience, Digest: identity.Digest(body), IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("it answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // ask sends the app's door one MCP request, signed in as the checker's agent, and reads its
 // result into v. It answers the reply's headers.
 func (c *checker) ask(ctx context.Context, door, method string, params map[string]any, v any) (http.Header, error) {
@@ -167,9 +197,13 @@ func (c *checker) ask(ctx context.Context, door, method string, params map[strin
 	now := time.Now()
 	identity.Set(req.Header, "check", c.key, identity.Claims{
 		Subject: agentID, Audience: c.audience, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix(),
-		Email: "agent@llocal.app", Name: checkName, Groups: []string{}, Company: "c_llocal_check", Agent: agentName,
+		Email: agentEmail, Name: checkName, Groups: []string{}, Company: "c_llocal_check", Agent: agentName, Owner: true,
 	})
-	resp, err := client.Do(req)
+	by := client
+	if method == "tools/call" {
+		by = patient
+	}
+	resp, err := by.Do(req)
 	if err != nil {
 		return nil, err
 	}

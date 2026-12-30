@@ -105,6 +105,8 @@ var (
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	// patient is for a tool, which may wait for news before it answers.
+	patient = &http.Client{Transport: client.Transport, Timeout: time.Minute, CheckRedirect: client.CheckRedirect}
 )
 
 // The person the checker signs requests as, the way the gateway would.
