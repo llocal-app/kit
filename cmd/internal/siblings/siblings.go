@@ -50,6 +50,10 @@ type Caller struct {
 	Agent  string `json:"agent,omitempty"`
 	Search bool   `json:"search,omitempty"`
 	Word   string `json:"word,omitempty"`
+	// Own: the calling app is one of the company's own. Address is where it is, given by one such
+	// app and by the app that calls it back.
+	Own     bool   `json:"own,omitempty"`
+	Address string `json:"address,omitempty"`
 }
 
 // From is the caller a request to an app's door names, and false when it names none.
@@ -69,7 +73,14 @@ func (c Caller) Claims(person identity.Claims) identity.Claims {
 // present, holding roles.
 func (c Caller) SignMachine(h http.Header, kid string, key ed25519.PrivateKey, audience string, roles []string) {
 	now := time.Now()
-	h.Set(identity.MachineHeader, identity.SignMachine(kid, key, identity.Machine{Audience: audience, App: c.Via, Roles: roles, Cause: c.Cause, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}))
+	m := identity.Machine{Audience: audience, App: c.Via, Roles: roles, Cause: c.Cause, IssuedAt: now.Unix(), Expires: now.Add(time.Minute).Unix()}
+	if c.Address != "" {
+		m.ID, m.Address = c.Via, c.Address
+	}
+	if c.Own {
+		m.App = ""
+	}
+	h.Set(identity.MachineHeader, identity.SignMachine(kid, key, m))
 }
 
 // Door answers one app's calls to its siblings.
@@ -84,6 +95,8 @@ type Door struct {
 	Mail func(link.Mail) error
 	// Wake keeps when the app asks to be called.
 	Wake func(link.Wake) error
+	// Own are the company's own apps that asked to call it, or nil where there is no company.
+	Own *Own
 }
 
 // Listen serves d on this machine only, and answers the address for the app's LLOCAL_LINK,
@@ -121,6 +134,9 @@ func (d *Door) Listen() string {
 			answer(w, struct{}{}, d.Wake(in))
 		}
 	})
+	if d.Own != nil {
+		d.listenOwn(mux)
+	}
 	srv := &http.Server{Handler: http.StripPrefix(word, mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() { log.Fatal(srv.Serve(ln)) }()
 	return "http://" + ln.Addr().String() + word
@@ -180,13 +196,17 @@ func (s Sibling) call(ctx context.Context, body []byte, who Caller) (link.Answer
 }
 
 func (s Sibling) ask(ctx context.Context, body []byte, who Caller) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Address+recipe.Door, bytes.NewReader(body))
+	return s.read(ctx, recipe.Door, body, who)
+}
+
+func (s Sibling) post(ctx context.Context, path string, header http.Header, body []byte, who Caller) (*link.Backed, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Address+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	caller, _ := json.Marshal(who)
+	req.Header = header
 	req.Header.Set(Header, string(caller))
-	req.Header.Set("Content-Type", "application/json")
 	if s.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 	}
@@ -199,12 +219,20 @@ func (s Sibling) ask(ctx context.Context, body []byte, who Caller) ([]byte, erro
 	if err != nil {
 		return nil, fmt.Errorf("%s didn't answer", s.Slug)
 	}
-	if res.StatusCode != http.StatusOK {
-		why := &link.Refused{Say: strings.TrimSpace(string(said))}
-		json.Unmarshal(said, why)
+	return &link.Backed{Status: res.StatusCode, Type: res.Header.Get("Content-Type"), Body: string(said)}, nil
+}
+
+func (s Sibling) read(ctx context.Context, path string, body []byte, who Caller) ([]byte, error) {
+	said, err := s.post(ctx, path, http.Header{"Content-Type": {"application/json"}}, body, who)
+	if err != nil {
+		return nil, err
+	}
+	if said.Status != http.StatusOK {
+		why := &link.Refused{Say: strings.TrimSpace(said.Body)}
+		json.Unmarshal([]byte(said.Body), why)
 		return nil, &link.Refused{Status: http.StatusForbidden, Say: s.Slug + " refused the call: " + why.Say}
 	}
-	return said, nil
+	return []byte(said.Body), nil
 }
 
 // Apps answers GET /_llocal/apps: the app itself, then its siblings.

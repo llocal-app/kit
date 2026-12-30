@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -40,6 +42,7 @@ func newDoor(slug, addr, host, data string, pub ed25519.PublicKey, people []test
 		Keys:     identity.Keys{"dev": pub},
 		Audience: host,
 		Mail:     func(m link.Mail) error { return keepMail(filepath.Join(data, "mail.jsonl"), people, m) },
+		Own:      &siblings.Own{},
 	}
 }
 
@@ -95,7 +98,18 @@ func (f *front) handler() http.Handler {
 		f.sign(r.Out.Header, c)
 	}}
 	mux := http.NewServeMux()
-	mux.Handle("/", app)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		who, back := siblings.From(r.Header)
+		switch {
+		case !back:
+			app.ServeHTTP(w, r)
+		case !f.rec.CallsBack(r.URL.Path):
+			http.Error(w, "it is called back only where its llocal.json says, in called_back", http.StatusForbidden)
+		default:
+			f.passes(w, r, func(h http.Header) { who.SignMachine(h, "dev", f.key, f.host, nil) })
+		}
+	})
+	mux.HandleFunc("POST "+siblings.OwnPath, f.ownCall)
 	if door != "" {
 		mux.HandleFunc("POST "+door, func(w http.ResponseWriter, r *http.Request) {
 			if who, linked := siblings.From(r.Header); linked {
@@ -158,14 +172,42 @@ func (f *front) linked(w http.ResponseWriter, r *http.Request, who siblings.Call
 		http.Error(w, who.Email+" isn't one of its test people", http.StatusForbidden)
 		return
 	}
+	f.passes(w, r, func(h http.Header) {
+		if who.Nobody {
+			who.SignMachine(h, "dev", f.key, f.host, f.rec.LinkedRoles.For(who.Via))
+			return
+		}
+		f.sign(h, who.Claims(f.people[i].claims(f.host, f.rec)))
+	})
+}
+
+// ownCall passes on a call from an app of the company's own to the one tool llocal.json opens to
+// such apps, once somebody here has let it in.
+func (f *front) ownCall(w http.ResponseWriter, r *http.Request) {
+	who, is := siblings.From(r.Header)
+	var args map[string]any
+	switch {
+	case !is || f.rec.OwnApps == "":
+		http.Error(w, "it takes no calls from the company's own apps: its llocal.json names no own_apps", http.StatusForbidden)
+		return
+	case !f.links.Own.Lets(who):
+		http.Error(w, f.links.Here.Name+" hasn't let "+who.Via+" in. Someone who decides that in "+f.links.Here.Name+" can.", http.StatusForbidden)
+		return
+	case json.NewDecoder(r.Body).Decode(&args) != nil:
+		http.Error(w, "send JSON", http.StatusBadRequest)
+		return
+	}
+	body := link.CallTool(f.rec.OwnApps, args)
+	r.URL.Path, r.Body, r.ContentLength = f.rec.DoorPath(), io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	f.passes(w, r, func(h http.Header) { who.SignMachine(h, "dev", f.key, f.host, nil) })
+}
+
+// passes sends r on to the app, with who it is from as sign puts it there.
+func (f *front) passes(w http.ResponseWriter, r *http.Request, sign func(http.Header)) {
 	(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(f.app)
 		run.Strip(r.Out.Header)
 		run.Whole(r)
-		if who.Nobody {
-			who.SignMachine(r.Out.Header, "dev", f.key, f.host, f.rec.LinkedRoles.For(who.Via))
-			return
-		}
-		f.sign(r.Out.Header, who.Claims(f.people[i].claims(f.host, f.rec)))
+		sign(r.Out.Header)
 	}}).ServeHTTP(w, r)
 }

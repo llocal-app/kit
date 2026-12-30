@@ -30,9 +30,13 @@ func (a *App) OwnApps(ctx context.Context) (asked []link.Own, err error) {
 }
 
 // LetIn lets the app whose llocal id is id call that tool, or no longer. A yes is said while r,
-// the request of the person who says so, is served: whether they may is for the app to check.
+// the request of the person who says so, is served: whether they may is for the app to check. A
+// no needs nobody, so r may be nil.
 func (a *App) LetIn(ctx context.Context, r *http.Request, id string, in bool) error {
-	token, _ := r.Context().Value(tokenKey{}).(string)
+	var token string
+	if r != nil {
+		token, _ = r.Context().Value(tokenKey{}).(string)
+	}
 	return a.own(ctx, http.MethodPost, "/let", link.Let{App: id, In: in, For: token}, nil)
 }
 

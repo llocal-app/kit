@@ -761,6 +761,29 @@ said, err := app.CallAt(ctx, "https://chat.acme.llocal.app", map[string]any{"cha
 
   An app that keeps its own server checks the `X-LLocal-Machine` token's signature, `aud` and `exp`, and its `app` or `id`.
 
+**In llocal Chat**, an Admin lets it in under Alerts and bots, Your company's apps, and picks its channel. It says there what Slack's
+`chat.postMessage` takes, or another method by its name in `method`, like `chat.update` or `views.open`. With `"called_back": "/hooks/chat"` it is
+sent what is pressed under its messages, its forms, its commands and what mentions it, as Slack sends them:
+
+```go
+app.Post("/hooks/chat", func(w http.ResponseWriter, r *http.Request) {
+	if m := kit.CurrentMachine(r); m == nil || m.App != "chat" {
+		http.Error(w, "Only the chat calls this.", http.StatusForbidden)
+		return
+	}
+	if r.PostFormValue("command") == "/stock" {
+		fmt.Fprint(w, "12 left") // whoever asked sees this, and nobody else
+		return
+	}
+	var in struct{ ResponseURL string `json:"response_url"` }
+	if json.Unmarshal([]byte(r.PostFormValue("payload")), &in) == nil { // a button under its message
+		app.CallAt(r.Context(), chat, map[string]any{"response_url": in.ResponseURL, "replace_original": true, "text": "40 ordered"})
+	}
+})
+```
+
+A mention comes as JSON, `{"event": {"type": "app_mention", "channel", "ts", "text"}}`: answer in its thread with `channel` and `"thread_ts": ts`.
+
 **In the app that is called**, `"own_apps": "post_message"` names the tool, on any route.
 
 - `app.OwnApps(ctx)` lists those that asked: `ID`, `Name`, `Address` and `State`, which is `asked`, `in` or `out`. llocal
@@ -772,7 +795,8 @@ said, err := app.CallAt(ctx, "https://chat.acme.llocal.app", map[string]any{"cha
   called `crm`, so what a linked app may do isn't open to it. Check there what this caller may do, like which channel it posts in.
 - `app.CallBack(ctx, link.Back{App: id, Path: "/hooks/chat", Type: "application/json", Body: body})` calls one that was let in, with headers that start
   with `X-` if it needs any, like a signature, while `llocal.json` names `own_apps`. The answer is that app's words.
-- Behind `llocal-serve` and `llocal-dev` there is no company: each of these is `kit.NotHere`.
+- Behind `llocal-dev` it is the same, for apps each behind an `llocal-dev` of its own: call one at its address, like
+  `http://localhost:8000`. An app's `ID` there is its `-slug`. Behind `llocal-serve` there is no company, and each of these is `kit.NotHere`.
 
 **Search.** An app with a tool named `search` on a `GET` is searched from the person's other
 apps, as the person. It takes `q` and `limit`, and answers a list, best first:

@@ -597,6 +597,10 @@ func TestTheTriesAreBounded(t *testing.T) {
 
 // Signed out, an address gets llocal's own limits on pages open to anyone.
 func TestOpenPagesAreLimited(t *testing.T) {
+	// The counts begin anew each minute.
+	if left := 60 - time.Now().Second(); left < 5 {
+		time.Sleep(time.Duration(left) * time.Second)
+	}
 	s := testServer(t, withPassword)
 	for range openReads {
 		s.opens.ok("", "203.0.113.7/32", true, time.Now())
@@ -613,7 +617,12 @@ func TestOpenPagesAreLimited(t *testing.T) {
 	if got := sent(t, s.do(req(http.MethodGet, "/help", "203.0.113.8:1"))); got.Path != "/help" {
 		t.Error("reads were held up by writes")
 	}
-	for key, want := range map[string]int{"k1": http.StatusOK, "made-up": http.StatusTooManyRequests} {
+	// The good one first: an address that is past its limit is heard no more, whatever key it shows for the first time.
+	for _, of := range []struct {
+		key  string
+		want int
+	}{{"k1", http.StatusOK}, {"made-up", http.StatusTooManyRequests}} {
+		key, want := of.key, of.want
 		var w *httptest.ResponseRecorder
 		for range openWrites + 2 {
 			if w = s.do(req(http.MethodPost, "/help/in/"+key, "203.0.113.9:1")); w.Header().Get(keyHeader) != "" {

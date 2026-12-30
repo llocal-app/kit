@@ -23,7 +23,8 @@
 // Two apps, each behind its own llocal-dev with the same people, are linked by naming each
 // other (-link), as llocal links them: each calls the other's tools as the same test person, or
 // with nobody present, and GET /_llocal/apps, /_llocal/search and /_llocal/cards answer for both. A message the
-// app sends a person is kept in the data folder's mail.jsonl, a line each, and sent nowhere.
+// app sends a person is kept in the data folder's mail.jsonl, a line each, and sent nowhere. An app calls one it
+// isn't linked to as the company's own apps do (kit.App.CallAt), at its llocal-dev's address, once it is let in there.
 //
 //	llocal-dev [-addr localhost:8000] [-data dir] [-email a@b.c] [-name "Dev Person"] [-groups a,b] [-owner=false] [-people people.json]
 //	           [-slug notes] [-link crm=localhost:8001]

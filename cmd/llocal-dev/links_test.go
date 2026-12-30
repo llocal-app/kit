@@ -135,9 +135,6 @@ func TestTwoLinkedApps(t *testing.T) {
 	projects := startLinked(t, ln[1], "projects", "", testPeople, siblings.Sibling{Slug: "crm", Address: "http://" + crm.addr})
 	ctx := context.Background()
 
-	if _, err := projects.CallAt(ctx, "http://"+crm.addr, nil); !errors.Is(err, kit.NotHere) {
-		t.Errorf("a call of an app of the company's own, where there is no company: %v", err)
-	}
 	links, err := projects.Links(ctx)
 	if err != nil || len(links) != 1 || links[0] != (link.App{Slug: "crm", Name: "crm", Address: "http://" + crm.addr}) {
 		t.Fatalf("its links: %v %v", links, err)
